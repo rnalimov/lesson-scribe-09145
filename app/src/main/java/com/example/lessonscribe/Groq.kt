@@ -16,14 +16,15 @@ object Groq {
         .connectTimeout(30, TimeUnit.SECONDS).readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(180, TimeUnit.SECONDS).build()
     private var lastStt = 0L
+    private var modelsCache: List<String>? = null
+    private var modelsAt = 0L
 
-    private fun <T> retry(f: () -> T): T {
-        var delay = 15_000L
+    private fun <T> netRetry(f: () -> T): T {
         for (i in 0 until 6) {
             try { return f() } catch (e: Exception) {
                 val m = e.message ?: ""
-                if (m.contains("401") || m.contains("400") || i == 5) throw e
-                Thread.sleep(delay); delay = (delay * 2).coerceAtMost(120_000L)
+                if (m.contains("401") || m.contains("400") || m.contains("404") || i == 5) throw e
+                Thread.sleep(if (i < 2) 15_000L else 30_000L)
             }
         }
         throw IllegalStateException()
@@ -33,7 +34,7 @@ object Groq {
         val wait = 3200 - (System.currentTimeMillis() - lastStt)
         if (wait > 0) Thread.sleep(wait)
         lastStt = System.currentTimeMillis()
-        return retry {
+        return netRetry {
             val body = MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("file", wav.name, wav.asRequestBody("audio/wav".toMediaType()))
                 .addFormDataPart("model", "whisper-large-v3-turbo")
@@ -50,7 +51,48 @@ object Groq {
         }
     }
 
-    private fun postChat(o: JSONObject): String = retry {
+    private fun fetchModels(): List<String> {
+        val req = Request.Builder().url("https://api.groq.com/openai/v1/models")
+            .header("Authorization", "Bearer " + Store.key).get().build()
+        return try {
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return@use emptyList()
+                val arr = JSONObject(r.body?.string() ?: "{}").optJSONArray("data") ?: return@use emptyList()
+                val out = ArrayList<String>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.optJSONObject(i)?.optString("id") ?: continue
+                    val low = id.lowercase()
+                    if (low.contains("whisper") || low.contains("tts") || low.contains("embed") ||
+                        low.contains("audio") || low.contains("image")) continue
+                    out.add(id)
+                }
+                out
+            }
+        } catch (e: Exception) { emptyList() }
+    }
+
+    private fun available(): List<String> {
+        val now = System.currentTimeMillis()
+        val c = modelsCache
+        if (c != null && now - modelsAt < 600_000) return c
+        val list = fetchModels()
+        if (list.isNotEmpty()) { modelsCache = list; modelsAt = now }
+        return list
+    }
+
+    private fun pickBest(avail: List<String>): String {
+        val pref = listOf("versatile", "maverick", "scout", "llama-4", "llama-3.3", "70b", "32b", "instant", "8b")
+        for (p in pref) { val f = avail.firstOrNull { it.lowercase().contains(p) }; if (f != null) return f }
+        return avail.first()
+    }
+
+    private fun ensureModel() {
+        val avail = available()
+        if (avail.isEmpty()) return
+        if (Store.chatModel.isEmpty() || !avail.contains(Store.chatModel)) Store.chatModel = pickBest(avail)
+    }
+
+    private fun postChat(o: JSONObject): String {
         val req = Request.Builder().url("https://api.groq.com/openai/v1/chat/completions")
             .header("Authorization", "Bearer " + Store.key)
             .post(o.toString().toRequestBody("application/json".toMediaType())).build()
@@ -61,19 +103,27 @@ object Groq {
         }
     }
 
-    fun chat(prompt: String, jsonMode: Boolean): String {
+    private fun build(prompt: String, jsonMode: Boolean, msgs: JSONArray?): JSONObject {
         val o = JSONObject()
-        o.put("model", "llama-3.3-70b-versatile").put("temperature", 0.2)
+        o.put("model", Store.chatModel).put("temperature", 0.2)
         o.put("max_completion_tokens", 1500)
-        o.put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        o.put("messages", msgs ?: JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         if (jsonMode) o.put("response_format", JSONObject().put("type", "json_object"))
-        return postChat(o)
+        return o
     }
 
-    fun chatMessages(messages: JSONArray): String {
-        val o = JSONObject()
-        o.put("model", "llama-3.3-70b-versatile").put("temperature", 0.3)
-        o.put("max_completion_tokens", 1500).put("messages", messages)
-        return postChat(o)
+    private fun runChat(o: JSONObject): String {
+        ensureModel(); o.put("model", Store.chatModel)
+        return try {
+            netRetry { postChat(o) }
+        } catch (e: Exception) {
+            if ((e.message ?: "").contains("404")) {
+                modelsCache = null; ensureModel(); o.put("model", Store.chatModel)
+                netRetry { postChat(o) }
+            } else throw e
+        }
     }
+
+    fun chat(prompt: String, jsonMode: Boolean): String = runChat(build(prompt, jsonMode, null))
+    fun chatMessages(messages: JSONArray): String = runChat(build("", false, messages).apply { put("temperature", 0.3) })
 }
