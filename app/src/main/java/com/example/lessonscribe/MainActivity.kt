@@ -99,32 +99,38 @@ class MainActivity : Activity() {
         if (chat) {
             val opts = mutableListOf("Все дни"); opts.addAll(Store.days())
             ctxSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
-            load(Store.htmlChat()); scrollChat()
+            load(Store.htmlChat(busy)); scrollChat()
         } else load(if (i == 0) Store.htmlToday() else Store.htmlDays())
     }
 
     private fun load(html: String) { web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null) }
-    private fun scrollChat() { }
+    private fun scrollChat() { web.postDelayed({ web.scrollTo(0, 999999) }, 600) }
 
     private fun send() {
         val msg = editQ.text.toString().trim()
         if (msg.isEmpty() || busy) return
         editQ.setText(""); busy = true; sendBtn.isEnabled = false
         Store.appendChat("user", msg)
-        load(Store.htmlChat()); scrollChat()
+        load(Store.htmlChat(busy)); scrollChat()
         val day = if (ctxSpinner.selectedItemPosition == 0) "all" else ctxSpinner.selectedItem.toString()
         Thread {
-            val messages = JSONArray()
-            messages.put(JSONObject().put("role", "system").put("content",
-                "Ты — ассистент школьника 6и класса. Отвечай ТОЛЬКО на основе данных ниже (сводки и расшифровки уроков). Если информации нет — честно скажи. Отвечай кратко, по-русски.\n\nДАННЫЕ:\n" + buildContext(day)))
-            val hist = Store.loadChat()
-            for (i in maxOf(0, hist.length() - 10) until hist.length()) {
-                val m = hist.getJSONObject(i)
-                messages.put(JSONObject().put("role", m.getString("role")).put("content", m.getString("content")))
+            var reply = ""
+            try {
+                val messages = JSONArray()
+                messages.put(JSONObject().put("role", "system").put("content",
+                    "Ты — ассистент школьника 6и класса. Отвечай ТОЛЬКО на основе данных ниже (сводки и расшифровки уроков). Если информации нет — честно скажи. Отвечай кратко, по-русски.\n\nДАННЫЕ:\n" + buildContext(day)))
+                val hist = Store.loadChat()
+                for (i in maxOf(0, hist.length() - 10) until hist.length()) {
+                    val m = hist.getJSONObject(i)
+                    messages.put(JSONObject().put("role", m.getString("role")).put("content", m.getString("content")))
+                }
+                reply = Groq.chatMessages(messages)
+                Store.appendChat("assistant", reply)
+            } catch (e: Exception) {
+                reply = "Ошибка: " + (e.message ?: "нет связи")
+                try { Store.appendChat("assistant", reply) } catch (_: Exception) {}
             }
-            val reply = try { Groq.chatMessages(messages) } catch (e: Exception) { "Ошибка: " + (e.message ?: "нет связи") }
-            Store.appendChat("assistant", reply)
-            runOnUiThread { busy = false; sendBtn.isEnabled = true; load(Store.htmlChat()); scrollChat() }
+            runOnUiThread { busy = false; sendBtn.isEnabled = true; load(Store.htmlChat(busy)); scrollChat() }
         }.start()
     }
 
@@ -148,7 +154,8 @@ class MainActivity : Activity() {
             if (ls != null) for (k in ls.keys()) {
                 val o = ls.getJSONObject(k)
                 sb.append("\nУрок ").append(k).append(" ").append(o.optString("subject")).append("\n")
-                val tr = try { Store.txt(day, k.toInt()).readText() } catch (e: Exception) { "" }; sb.append(tr.take(20000)).append("\n")
+                val tr = try { Store.txt(day, k.toInt()).readText() } catch (e: Exception) { "" }
+                sb.append(tr.take(20000)).append("\n")
             }
         }
         return sb.toString().take(26000)
