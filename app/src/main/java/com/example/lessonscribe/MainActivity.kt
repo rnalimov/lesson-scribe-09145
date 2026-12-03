@@ -4,11 +4,12 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.*
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.webkit.JavascriptInterface
+import android.view.View
 import android.webkit.WebView
 import android.widget.*
 import org.json.JSONArray
@@ -16,12 +17,18 @@ import org.json.JSONObject
 
 class MainActivity : Activity() {
     private lateinit var web: WebView
+    private lateinit var statusTv: TextView
+    private lateinit var chatRow: LinearLayout
+    private lateinit var ctxSpinner: Spinner
+    private lateinit var editQ: EditText
+    private lateinit var sendBtn: Button
+    private lateinit var tabBtns: List<Button>
+    private var tab = 0
+    private var busy = false
+
     private val recv = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
-            runOnUiThread {
-                web.evaluateJavascript("window.setStatus(" + JSONObject.quote(RecordService.status) + ")", null)
-                pushData()
-            }
+            runOnUiThread { statusTv.text = RecordService.status; if (tab != 2) showTab(tab) }
         }
     }
 
@@ -31,22 +38,94 @@ class MainActivity : Activity() {
         val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
         requestPermissions(perms.toTypedArray(), 1)
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0d1117")) }
+        statusTv = TextView(this).apply { textSize = 12f; setTextColor(Color.parseColor("#8b949e")); setPadding(20, 14, 20, 4) }
+        root.addView(statusTv)
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 0, 12, 4) }
+        fun ib(t: String, f: () -> Unit) = Button(this).apply {
+            text = t; textSize = 14f; setOnClickListener { f() }
+            setBackgroundColor(Color.parseColor("#21262d")); setTextColor(Color.parseColor("#e6edf3"))
+        }
+        row.addView(ib("▶") { RecordService.start(this, "BOOT") })
+        row.addView(ib("⏹") { RecordService.start(this, "STOP") })
+        row.addView(ib("🗓") { startActivity(Intent(this, ScheduleActivity::class.java)) })
+        row.addView(ib("🔑") { settingsDialog() })
+        row.addView(ib("🔋") { battery() })
+        root.addView(row)
+
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 4, 12, 4) }
+        tabBtns = listOf(
+            Button(this).apply { text = "Сегодня"; setOnClickListener { showTab(0) } },
+            Button(this).apply { text = "Дни"; setOnClickListener { showTab(1) } },
+            Button(this).apply { text = "Чат"; setOnClickListener { showTab(2) } })
+        for (b2 in tabBtns) { b2.textSize = 13f; tabs.addView(b2, LinearLayout.LayoutParams(0, -2, 1f)) }
+        root.addView(tabs)
+
+        ctxSpinner = Spinner(this)
+        root.addView(ctxSpinner, LinearLayout.LayoutParams(-1, -2).apply { setMargins(16, 0, 16, 4) })
+
         web = WebView(this)
-        web.settings.javaScriptEnabled = true
-        web.addJavascriptInterface(Bridge(), "Android")
-        setContentView(web)
-        web.loadDataWithBaseURL("https://app.local/", Store.buildHtml(), "text/html", "utf-8", null)
+        web.setBackgroundColor(Color.parseColor("#0d1117"))
+        root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        chatRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 6, 12, 10) }
+        editQ = EditText(this).apply { hint = "Спроси про уроки…"; setTextColor(Color.parseColor("#e6edf3")); setHintTextColor(Color.parseColor("#8b949e")) }
+        sendBtn = Button(this).apply { text = "➤"; setOnClickListener { send() } }
+        chatRow.addView(editQ, LinearLayout.LayoutParams(0, -2, 1f))
+        chatRow.addView(sendBtn)
+        root.addView(chatRow)
+
+        setContentView(root)
         val f = IntentFilter(RecordService.UPD)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(recv, f, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(recv, f)
+        showTab(0)
     }
 
-    override fun onResume() { super.onResume(); pushData() }
+    override fun onResume() { super.onResume(); statusTv.text = RecordService.status; showTab(tab) }
     override fun onDestroy() { unregisterReceiver(recv); super.onDestroy() }
 
-    private fun pushData() {
-        val js = "window.updateData(" + Store.dataJson().toString().replace("</", "<\\/") + ")"
-        web.evaluateJavascript(js, null)
+    private fun showTab(i: Int) {
+        tab = i
+        for (j in tabBtns.indices) {
+            tabBtns[j].setBackgroundColor(Color.parseColor(if (j == i) "#1f6feb" else "#21262d"))
+            tabBtns[j].setTextColor(Color.parseColor(if (j == i) "#ffffff" else "#8b949e"))
+        }
+        val chat = i == 2
+        ctxSpinner.visibility = if (chat) View.VISIBLE else View.GONE
+        chatRow.visibility = if (chat) View.VISIBLE else View.GONE
+        if (chat) {
+            val opts = mutableListOf("Все дни"); opts.addAll(Store.days())
+            ctxSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
+            load(Store.htmlChat()); scrollChat()
+        } else load(if (i == 0) Store.htmlToday() else Store.htmlDays())
+    }
+
+    private fun load(html: String) { web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null) }
+    private fun scrollChat() { web.postDelayed({ web.scrollTo(0, web.computeVerticalScrollRange()) }, 300) }
+
+    private fun send() {
+        val msg = editQ.text.toString().trim()
+        if (msg.isEmpty() || busy) return
+        editQ.setText(""); busy = true; sendBtn.isEnabled = false
+        Store.appendChat("user", msg)
+        load(Store.htmlChat()); scrollChat()
+        val day = if (ctxSpinner.selectedItemPosition == 0) "all" else ctxSpinner.selectedItem.toString()
+        Thread {
+            val messages = JSONArray()
+            messages.put(JSONObject().put("role", "system").put("content",
+                "Ты — ассистент школьника 6и класса. Отвечай ТОЛЬКО на основе данных ниже (сводки и расшифровки уроков). Если информации нет — честно скажи. Отвечай кратко, по-русски.\n\nДАННЫЕ:\n" + buildContext(day)))
+            val hist = Store.loadChat()
+            for (i in maxOf(0, hist.length() - 10) until hist.length()) {
+                val m = hist.getJSONObject(i)
+                messages.put(JSONObject().put("role", m.getString("role")).put("content", m.getString("content")))
+            }
+            val reply = try { Groq.chatMessages(messages) } catch (e: Exception) { "Ошибка: " + (e.message ?: "нет связи") }
+            Store.appendChat("assistant", reply)
+            runOnUiThread { busy = false; sendBtn.isEnabled = true; load(Store.htmlChat()); scrollChat() }
+        }.start()
     }
 
     private fun buildContext(day: String): String {
@@ -69,33 +148,10 @@ class MainActivity : Activity() {
             if (ls != null) for (k in ls.keys()) {
                 val o = ls.getJSONObject(k)
                 sb.append("\nУрок ").append(k).append(" ").append(o.optString("subject")).append("\n")
-                val tr = try { Store.txt(day, k.toInt()).readText() } catch (e: Exception) { "" }
-                sb.append(tr.take(20000)).append("\n")
+                sb.append(try { Store.txt(day, k.toInt()).readText() } catch (e: Exception) { "" }.take(20000)).append("\n")
             }
         }
         return sb.toString().take(26000)
-    }
-
-    inner class Bridge {
-        @JavascriptInterface fun start() { runOnUiThread { RecordService.start(this@MainActivity, "BOOT") } }
-        @JavascriptInterface fun stop() { runOnUiThread { RecordService.start(this@MainActivity, "STOP") } }
-        @JavascriptInterface fun schedule() { runOnUiThread { startActivity(Intent(this@MainActivity, ScheduleActivity::class.java)) } }
-        @JavascriptInterface fun settings() { runOnUiThread { settingsDialog() } }
-        @JavascriptInterface fun battery() { runOnUiThread { battery() } }
-        @JavascriptInterface fun chat(msg: String, day: String) {
-            Store.appendChat("user", msg)
-            val messages = JSONArray()
-            messages.put(JSONObject().put("role", "system").put("content",
-                "Ты — ассистент школьника 6и класса. Отвечай на вопросы ТОЛЬКО на основе данных ниже (сводки и расшифровки уроков). Если информации нет — честно скажи. Отвечай кратко, по-русски.\n\nДАННЫЕ:\n" + buildContext(day)))
-            val hist = Store.loadChat()
-            for (i in maxOf(0, hist.length() - 10) until hist.length()) {
-                val m = hist.getJSONObject(i)
-                messages.put(JSONObject().put("role", m.getString("role")).put("content", m.getString("content")))
-            }
-            val reply = try { Groq.chatMessages(messages) } catch (e: Exception) { "Ошибка: " + (e.message ?: "нет связи") }
-            Store.appendChat("assistant", reply)
-            runOnUiThread { web.evaluateJavascript("window.chatReply(" + JSONObject.quote(reply) + ")", null) }
-        }
     }
 
     private fun settingsDialog() {
