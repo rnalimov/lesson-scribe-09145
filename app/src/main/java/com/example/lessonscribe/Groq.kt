@@ -55,20 +55,27 @@ object Groq {
         val req = Request.Builder().url("https://api.groq.com/openai/v1/models")
             .header("Authorization", "Bearer " + Store.key).get().build()
         return try {
-            http.newCall(req).execute().use { r ->
-                if (!r.isSuccessful) return@use emptyList()
-                val arr = JSONObject(r.body?.string() ?: "{}").optJSONArray("data") ?: return@use emptyList()
-                val out = ArrayList<String>()
-                for (i in 0 until arr.length()) {
-                    val id = arr.optJSONObject(i)?.optString("id") ?: continue
-                    val low = id.lowercase()
-                    if (low.contains("whisper") || low.contains("tts") || low.contains("embed") ||
-                        low.contains("audio") || low.contains("image")) continue
-                    out.add(id)
+            val resp = http.newCall(req).execute()
+            try {
+                if (!resp.isSuccessful) {
+                    listOf<String>()
+                } else {
+                    val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("data")
+                    val out = ArrayList<String>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val jo = arr.optJSONObject(i)
+                            val id = if (jo != null) jo.optString("id") else ""
+                            val low = id.lowercase()
+                            if (id.isEmpty() || low.contains("whisper") || low.contains("tts") ||
+                                low.contains("embed") || low.contains("audio") || low.contains("image")) continue
+                            out.add(id)
+                        }
+                    }
+                    out
                 }
-                out
-            }
-        } catch (e: Exception) { emptyList() }
+            } finally { resp.close() }
+        } catch (e: Exception) { listOf<String>() }
     }
 
     private fun available(): List<String> {
@@ -83,7 +90,7 @@ object Groq {
     private fun pickBest(avail: List<String>): String {
         val pref = listOf("versatile", "maverick", "scout", "llama-4", "llama-3.3", "70b", "32b", "instant", "8b")
         for (p in pref) { val f = avail.firstOrNull { it.lowercase().contains(p) }; if (f != null) return f }
-        return avail.first()
+        return if (avail.isNotEmpty()) avail[0] else "llama-3.1-8b-instant"
     }
 
     private fun ensureModel() {
