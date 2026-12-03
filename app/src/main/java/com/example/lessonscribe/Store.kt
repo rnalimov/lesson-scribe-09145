@@ -21,6 +21,10 @@ object Store {
         get() = prefs.getString("cls", "6и") ?: "6и"
         set(v) { prefs.edit().putString("cls", v).apply() }
 
+    var chatModel: String
+        get() = prefs.getString("model", "") ?: ""
+        set(v) { prefs.edit().putString("model", v).apply() }
+
     fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     fun dir(n: String): File = File(app.filesDir, n).apply { mkdirs() }
     fun queue() = dir("queue")
