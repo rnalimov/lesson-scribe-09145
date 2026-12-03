@@ -165,11 +165,13 @@ class MainActivity : Activity() {
         val lay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 0) }
         val ek = EditText(this).apply { hint = "Groq API key (gsk_…)"; setText(Store.key) }
         val ec = EditText(this).apply { hint = "Класс"; setText(Store.cls) }
-        lay.addView(ek); lay.addView(ec)
+        val em = EditText(this).apply { hint = "Модель (пусто = авто)"; setText(Store.chatModel) }
+        lay.addView(ek); lay.addView(ec); lay.addView(em)
         AlertDialog.Builder(this).setTitle("Настройки").setView(lay)
             .setPositiveButton("OK") { _, _ ->
                 Store.key = ek.text.toString().trim()
                 Store.cls = ec.text.toString().trim().ifEmpty { "6и" }
+                Store.chatModel = em.text.toString().trim()
             }.setNegativeButton("Отмена", null).show()
     }
 
