@@ -54,14 +54,13 @@ object Groq {
     private fun fetchModels(): List<String> {
         val req = Request.Builder().url("https://api.groq.com/openai/v1/models")
             .header("Authorization", "Bearer " + Store.key).get().build()
-        return try {
+        val out = ArrayList<String>()
+        try {
             val resp = http.newCall(req).execute()
             try {
-                if (!resp.isSuccessful) {
-                    listOf<String>()
-                } else {
-                    val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("data")
-                    val out = ArrayList<String>()
+                if (resp.isSuccessful) {
+                    val bodyStr = resp.body?.string() ?: "{}"
+                    val arr = JSONObject(bodyStr).optJSONArray("data")
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
                             val jo = arr.optJSONObject(i)
@@ -72,10 +71,10 @@ object Groq {
                             out.add(id)
                         }
                     }
-                    out
                 }
             } finally { resp.close() }
-        } catch (e: Exception) { listOf<String>() }
+        } catch (e: Exception) { }
+        return out
     }
 
     private fun available(): List<String> {
@@ -103,7 +102,7 @@ object Groq {
         val req = Request.Builder().url("https://api.groq.com/openai/v1/chat/completions")
             .header("Authorization", "Bearer " + Store.key)
             .post(o.toString().toRequestBody("application/json".toMediaType())).build()
-        http.newCall(req).execute().use { r ->
+        return http.newCall(req).execute().use { r ->
             val s = r.body?.string() ?: ""
             if (!r.isSuccessful) throw RuntimeException("LLM HTTP ${r.code}: ${s.take(200)}")
             JSONObject(s).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
