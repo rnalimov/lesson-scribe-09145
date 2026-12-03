@@ -104,7 +104,7 @@ class MainActivity : Activity() {
     }
 
     private fun load(html: String) { web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null) }
-    private fun scrollChat() { web.postDelayed({ web.fullScroll(View.FOCUS_DOWN) }, 300) }
+    private fun scrollChat() { }
 
     private fun send() {
         val msg = editQ.text.toString().trim()
