@@ -19,13 +19,16 @@ class RecordService : Service() {
             val i = Intent(c, RecordService::class.java).setAction(action).putExtra("idx", idx)
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
         }
-        const val LESSON_PROMPT = """Ты — ассистент школьника. Предмет урока: __SUBJ__.
+        val WD = arrayOf("понедельник","вторник","среда","четверг","пятница","суббота","воскресенье")
+        const val LESSON_PROMPT = """Ты — ассистент школьника. Предмет урока: __SUBJ__. Дата урока: __DAY__ (__WD__).
 Ниже автоматическая расшифровка урока (Whisper, возможны ошибки и обрывки фраз, посторонние разговоры игнорируй).
 Извлеки ТОЛЬКО то, что реально прозвучало, не выдумывай:
 homework — домашнее задание (ищи "задаю","дома","упражнение","параграф","к следующему уроку","выучить","решить"), конкретные номера/страницы;
 important — важное от учителя (контрольные, даты, зачёты, требования, изменения расписания);
-topics — темы урока (3-6 коротких пунктов); summary — 2-3 предложения о чём урок.
-Если чего-то не было — пустой список. Ответь строго JSON: {"homework":[],"important":[],"topics":[],"summary":""}
+topics — темы урока (3-6 коротких пунктов);
+summary — 2-3 предложения о чём урок;
+events — события НЕ про ДЗ: олимпиады, конкурсы, внеурочные занятия, экскурсии, родительские собрания, мероприятия. Каждый объект: {"date":"YYYY-MM-DD или пусто","text":"что за событие"}. Переводи относительные даты ("в пятницу","12 декабря") в ISO, отсчитывая от даты урока. Если год не ясен — бери текущий. ДЗ сюда НЕ включай.
+Если чего-то не было — пустой список. Ответь строго JSON: {"homework":[],"important":[],"topics":[],"summary":"","events":[]}
 
 РАСШИФРОВКА:
 """
@@ -210,8 +213,9 @@ topics — темы урока (3-6 коротких пунктов); summary �
             if (now < parseToday(o.optString("end")) || busy) continue
             val text = try { Store.txt(day, n).readText() } catch (e: Exception) { "" }
             val obj = if (text.length < 80) JSONObject().put("summary", "Речь не распознана (тишина).")
-                      else summarize(text, o.optString("subject"))
-            obj.put("subject", o.optString("subject")).put("start", o.optString("start")).put("end", o.optString("end"))
+                      else summarize(text, o.optString("subject"), day)
+            obj.put("subject", o.optString("subject")).put("start", o.optString("start"))
+               .put("end", o.optString("end")).put("assignedDay", day)
             Store.saveLesson(day, n, obj)
             say("сводка готова: ${o.optString("subject")}")
         }
@@ -230,23 +234,27 @@ topics — темы урока (3-6 коротких пунктов); summary �
         }
     }
 
-    private fun summarize(text: String, subject: String): JSONObject {
+    private fun summarize(text: String, subject: String, day: String): JSONObject {
         val hw = LinkedHashSet<String>(); val im = LinkedHashSet<String>(); val tp = LinkedHashSet<String>()
-        val sm = StringBuilder()
+        val ev = ArrayList<JSONObject>(); val sm = StringBuilder()
+        val wd = try { WD[java.time.LocalDate.parse(day).dayOfWeek.value - 1] } catch (e: Exception) { "" }
         var i = 0
         while (i < text.length) {
             val chunk = text.substring(i, minOf(i + 14000, text.length)); i += 14000
             try {
-                val r = Groq.chat(LESSON_PROMPT.replace("__SUBJ__", subject) + chunk, true)
+                val r = Groq.chat(LESSON_PROMPT.replace("__SUBJ__", subject).replace("__DAY__", day).replace("__WD__", wd) + chunk, true)
                 val c = r.substring(r.indexOf('{'), r.lastIndexOf('}') + 1)
                 val o = JSONObject(c)
                 for (j in 0 until (o.optJSONArray("homework")?.length() ?: 0)) hw.add(o.getJSONArray("homework").optString(j))
                 for (j in 0 until (o.optJSONArray("important")?.length() ?: 0)) im.add(o.getJSONArray("important").optString(j))
                 for (j in 0 until (o.optJSONArray("topics")?.length() ?: 0)) tp.add(o.getJSONArray("topics").optString(j))
+                val ea = o.optJSONArray("events")
+                for (j in 0 until (ea?.length() ?: 0)) { val e = ea!!.optJSONObject(j)
+                    if (e != null && e.optString("text").isNotEmpty()) ev.add(e) }
                 val s = o.optString("summary"); if (s.isNotEmpty()) { if (sm.isNotEmpty()) sm.append(" "); sm.append(s) }
             } catch (e: Exception) {}
         }
         return JSONObject().put("homework", JSONArray(hw.toList())).put("important", JSONArray(im.toList()))
-            .put("topics", JSONArray(tp.toList())).put("summary", sm.toString())
+            .put("topics", JSONArray(tp.toList())).put("events", JSONArray(ev)).put("summary", sm.toString())
     }
 }
