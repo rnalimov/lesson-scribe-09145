@@ -213,7 +213,7 @@ pre{white-space:pre-wrap;font-size:12px;background:#0d1117;padding:10px;border-r
         return sb.toString()
     }
 
-    fun htmlChat(): String {
+    fun htmlChat(busyNow: Boolean = false): String {
         val sb = StringBuilder(head())
         val ch = loadChat()
         if (ch.length() == 0) sb.append("<div class='empty'>задай вопрос про уроки — ИИ ответит по твоим расшифровкам</div>")
@@ -222,6 +222,7 @@ pre{white-space:pre-wrap;font-size:12px;background:#0d1117;padding:10px;border-r
             sb.append("<div class='msg ").append(if (m.optString("role") == "user") "user" else "ai").append("'>")
               .append(esc(m.optString("content"))).append("</div>")
         }
+        if (busyNow) sb.append("<div class='msg ai'>думаю…</div>")
         sb.append("</body></html>")
         return sb.toString()
     }
