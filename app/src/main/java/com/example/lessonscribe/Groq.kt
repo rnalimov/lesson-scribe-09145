@@ -50,13 +50,7 @@ object Groq {
         }
     }
 
-    fun chat(prompt: String, jsonMode: Boolean): String = retry {
-        val o = JSONObject()
-        o.put("model", "llama-3.3-70b-versatile")
-        o.put("temperature", 0.2)
-        o.put("max_completion_tokens", 1500)
-        o.put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
-        if (jsonMode) o.put("response_format", JSONObject().put("type", "json_object"))
+    private fun postChat(o: JSONObject): String = retry {
         val req = Request.Builder().url("https://api.groq.com/openai/v1/chat/completions")
             .header("Authorization", "Bearer " + Store.key)
             .post(o.toString().toRequestBody("application/json".toMediaType())).build()
@@ -65,5 +59,21 @@ object Groq {
             if (!r.isSuccessful) throw RuntimeException("LLM HTTP ${r.code}: ${s.take(200)}")
             JSONObject(s).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
         }
+    }
+
+    fun chat(prompt: String, jsonMode: Boolean): String {
+        val o = JSONObject()
+        o.put("model", "llama-3.3-70b-versatile").put("temperature", 0.2)
+        o.put("max_completion_tokens", 1500)
+        o.put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        if (jsonMode) o.put("response_format", JSONObject().put("type", "json_object"))
+        return postChat(o)
+    }
+
+    fun chatMessages(messages: JSONArray): String {
+        val o = JSONObject()
+        o.put("model", "llama-3.3-70b-versatile").put("temperature", 0.3)
+        o.put("max_completion_tokens", 1500).put("messages", messages)
+        return postChat(o)
     }
 }
