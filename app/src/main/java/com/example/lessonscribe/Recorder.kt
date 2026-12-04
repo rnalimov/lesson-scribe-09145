@@ -17,9 +17,10 @@ class Recorder(val day: String, val idx: Int) {
     private val sr = 16000
     private val frame = 480             // 30 мс кадр
     private val segMaxSec = 120         // 4 минуты — лучше контекст для Whisper
-    private val silenceRms = 40.0      // ниже — тишина/гул, не пишем
-    private val speechRmsOn = 180.0     // выше — началась речь
-    private val speechRmsOff = 100.0    // ниже 1.5 с — конец фразы
+    private val silenceRms = 25.0      // ниже — тишина/гул, не пишем
+    private val speechRmsOn = 70.0     // выше — началась речь
+    private val speechRmsOff = 40.0    // ниже 1.5 с — конец фразы
+    private val preGain = 2.0
     private val preMillis = 240         // предбуфер, чтобы не тершать начало фразы
 
     fun run() {
@@ -51,7 +52,7 @@ class Recorder(val day: String, val idx: Int) {
         fun flush(force: Boolean) {
             if (seg.isEmpty()) return
             val dur = seg.size * 0.03
-            if (dur < 2.0 && !force) { seg.clear(); return }
+            if (dur < 1.5 && !force) { seg.clear(); return }
             writeWav(File(Store.queue(), "${day}_${idx}_${segStart}.wav"), seg)
             seg.clear()
         }
@@ -59,6 +60,7 @@ class Recorder(val day: String, val idx: Int) {
         while (!stop) {
             val n = ar.read(buf, 0, frame)
             if (n <= 0) continue
+            if (preGain != 1.0) for (i in 0 until n) buf[i] = (buf[i] * preGain).toInt().coerceIn(-32768, 32767).toShort()
             var sum = 0.0
             for (i in 0 until n) { val v = buf[i].toDouble(); sum += v * v }
             val rms = sqrt(sum / n)
@@ -70,8 +72,8 @@ class Recorder(val day: String, val idx: Int) {
             rmsHist.addLast(rms)
             if (rmsHist.size > 50) rmsHist.removeFirst()
             val trendAvg = if (rmsHist.isEmpty()) 0.0 else rmsHist.sum() / rmsHist.size
-            val isVoice = rms > maxOf(speechRmsOn, noiseFloor[0] * 2.2) ||
-                         (rms > speechRmsOff && trendAvg > maxOf(noiseFloor[0] * 1.6, speechRmsOff * 0.7))
+            val isVoice = rms > maxOf(speechRmsOn, noiseFloor[0] * 1.5) ||
+                         (rms > speechRmsOff && trendAvg > maxOf(noiseFloor[0] * 1.2, speechRmsOff * 0.6))
 
             if (!recording) {
                 pre.addLast(Pair(buf.copyOf(), isVoice))
