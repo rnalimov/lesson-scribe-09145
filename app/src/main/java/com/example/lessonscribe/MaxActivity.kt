@@ -3,8 +3,6 @@ package com.example.lessonscribe
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -23,7 +21,6 @@ class MaxActivity : Activity() {
     private lateinit var tv: TextView
     private var ready = false
     private var reading = false
-
     private val js by lazy { JSONObject(assets.open("max_js.json").bufferedReader().use { it.readText() }) }
 
     override fun onCreate(b: Bundle?) {
@@ -47,9 +44,7 @@ class MaxActivity : Activity() {
         wv.settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
         root.addView(wv, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
-        wv.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView?, url: String?) { }
-        }
+        wv.webViewClient = object : WebViewClient() { override fun onPageFinished(view: WebView?, url: String?) {} }
         wv.loadUrl(Store.maxUrl)
     }
 
@@ -65,10 +60,8 @@ class MaxActivity : Activity() {
         if (!ready) { tv.text = "Сначала войди в аккаунт и нажми «Я вошёл»."; return }
         wv.evaluateJavascript(js.getString("find").replace("__Q__", JSONObject.quote(query()))) { v ->
             val o = try { JSONObject(unwrap(v)) } catch (e: Exception) { null }
-            runOnUiThread {
-                if (o != null && o.optBoolean("ok")) tv.text = "Открыт чат: " + o.optString("name") + " → жми «Читать»."
-                else tv.text = "Не нашёл чат по «" + query() + "». Открой его руками в окне и жми «Читать». (Или задай точное имя в 🔑.)"
-            }
+            if (o != null && o.optBoolean("ok")) tv.text = "Открыт чат: " + o.optString("name") + " → жми «Читать»."
+            else tv.text = "Не нашёл чат по «" + query() + "». Открой его руками в окне и жми «Читать». (Или задай точное имя в 🔑.)"
         }
     }
 
@@ -85,14 +78,15 @@ class MaxActivity : Activity() {
             }
             if (out.length() > 0) Store.appendMax(out)
             reading = false
-            runOnUiThread { tv.text = if (out.length() > 0) "Сохранено сообщений: ${out.length()}. Теперь чип «MAX» в чате." else "Не удалось прочитать (DOM не совпал). Нажми «Дамп» и пришли скрин." }
+            tv.text = if (out.length() > 0) "Сохранено сообщений: ${out.length()}. Теперь чип «MAX» в чате." else "Не удалось прочитать (DOM не совпал). Нажми «Дамп» и пришли скрин."
         }
     }
 
     private fun dump() {
         wv.evaluateJavascript(js.getString("dump")) { v ->
             val s = unwrap(v)
-            runOnUiThread { Toast.makeText(this, s.take(400), Toast.LENGTH_LONG).show(); tv.text = "Дамп (первые 400 симв.): " + s.take(400) }
+            Toast.makeText(this, s.take(400), Toast.LENGTH_LONG).show()
+            tv.text = "Дамп (первые 400 симв.): " + s.take(400)
         }
     }
 
