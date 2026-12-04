@@ -12,6 +12,7 @@ object Store {
     lateinit var app: Context
     fun init(c: Context) { app = c.applicationContext }
     const val URL = "https://raspisanie.nikasoft.ru/63506790.html"
+    val WDS = arrayOf("пн","вт","ср","чт","пт","сб","вс")
 
     val prefs by lazy { app.getSharedPreferences("cfg", Context.MODE_PRIVATE) }
     var key: String
@@ -20,7 +21,6 @@ object Store {
     var cls: String
         get() = prefs.getString("cls", "6и") ?: "6и"
         set(v) { prefs.edit().putString("cls", v).apply() }
-
     var chatModel: String
         get() = prefs.getString("model", "") ?: ""
         set(v) { prefs.edit().putString("model", v).apply() }
@@ -113,6 +113,82 @@ object Store {
         chatFile().writeText(a.toString())
     }
 
+    // ---------- учителя ----------
+    private fun tFile(n: String) = File(dir("teachers"), n)
+    fun saveTeachersWeek(o: JSONObject) { tFile("week.json").writeText(o.toString()) }
+    fun teachersWeek(): JSONObject? = try { JSONObject(tFile("week.json").readText()) } catch (e: Exception) { null }
+
+    private fun mins(s: String): Int {
+        val p = s.split(":"); if (p.size != 2) return -1
+        val h = p[0].toIntOrNull() ?: return -1; val m = p[1].toIntOrNull() ?: return -1
+        return h * 60 + m
+    }
+    private fun hm(m: Int): String = String.format("%02d:%02d", m / 60, m % 60)
+
+    fun teacherContext(): String {
+        val wk = teachersWeek()
+        if (wk == null || wk.length() == 0)
+            return "Данных по учителям нет. Нажми кнопку 👥 в приложении и дождись окончания сбора (несколько минут)."
+        // name -> wd -> list of [start,end]
+        val busy = HashMap<String, HashMap<Int, MutableList<IntArray>>>()
+        val subj = HashMap<String, LinkedHashSet<String>>()
+        val envS = IntArray(7) { Int.MAX_VALUE }
+        val envE = IntArray(7) { -1 }
+        for (name in wk.keys()) {
+            val byWd = wk.optJSONObject(name) ?: continue
+            val m = HashMap<Int, MutableList<IntArray>>()
+            for (wdStr in byWd.keys()) {
+                val wd = wdStr.toIntOrNull() ?: continue
+                val arr = byWd.optJSONArray(wdStr) ?: continue
+                val lst = ArrayList<IntArray>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val a = mins(o.optString("start")); val b = mins(o.optString("end"))
+                    if (a < 0 || b <= a) continue
+                    lst.add(intArrayOf(a, b))
+                    if (a < envS[wd]) envS[wd] = a
+                    if (b > envE[wd]) envE[wd] = b
+                    val sj = o.optString("subject"); if (sj.isNotEmpty())
+                        subj.getOrPut(name) { LinkedHashSet() }.add(sj)
+                }
+                if (lst.isNotEmpty()) m[wd] = lst
+            }
+            if (m.isNotEmpty()) busy[name] = m
+        }
+        val sb = StringBuilder()
+        sb.append("Доступность учителей (свободные окна внутри учебного дня). Формат: ФИО [уроки/классы]: пн своб HH:MM-HH:MM · вт своб ...\n")
+        for (name in busy.keys.sorted()) {
+            val m = busy[name]!!
+            val parts = ArrayList<String>()
+            for (wd in 0..5) {
+                val lst = m[wd] ?: continue
+                if (envE[wd] <= envS[wd]) continue
+                val sorted = lst.sortedBy { it[0] }
+                val merged = ArrayList<IntArray>()
+                for (iv in sorted) {
+                    if (merged.isNotEmpty() && iv[0] <= merged.last()[1]) merged.last()[1] = maxOf(merged.last()[1], iv[1])
+                    else merged.add(intArrayOf(iv[0], iv[1]))
+                }
+                val free = ArrayList<String>()
+                var cur = envS[wd]
+                for (iv in merged) {
+                    if (iv[0] - cur >= 5) free.add(hm(cur) + "-" + hm(iv[0]))
+                    cur = maxOf(cur, iv[1])
+                }
+                if (envE[wd] - cur >= 5) free.add(hm(cur) + "-" + hm(envE[wd]))
+                val label = WDS[wd] + " своб " + (if (free.isEmpty()) "занят весь день" else free.joinToString(", "))
+                parts.add(label)
+            }
+            if (parts.isEmpty()) continue
+            val sj = subj[name]
+            val head = name + (if (sj != null && sj.isNotEmpty()) " [" + sj.joinToString(", ") + "]" else "")
+            sb.append(head).append(": ").append(parts.joinToString(" · ")).append("\n")
+        }
+        val res = sb.toString()
+        return if (res.length > 26000) res.substring(0, 26000) + "\n…(список обрезан)" else res
+    }
+
+    // ---------- HTML ----------
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     private fun fd(d: String): String {
         if (d.isEmpty()) return "без даты"
@@ -220,7 +296,7 @@ pre{white-space:pre-wrap;font-size:12px;background:#0d1117;padding:10px;border-r
     fun htmlChat(busyNow: Boolean = false): String {
         val sb = StringBuilder(head())
         val ch = loadChat()
-        if (ch.length() == 0) sb.append("<div class='empty'>задай вопрос про уроки — ИИ ответит по твоим расшифровкам</div>")
+        if (ch.length() == 0) sb.append("<div class='empty'>задай вопрос про уроки — ИИ ответит по твоим расшифровкам. Для вопросов о свободном времени учителей выбери сверху чип «Учителя» (данные собираются кнопкой 👥).</div>")
         for (i in 0 until ch.length()) {
             val m = ch.getJSONObject(i)
             sb.append("<div class='msg ").append(if (m.optString("role") == "user") "user" else "ai").append("'>")
