@@ -41,6 +41,7 @@ events — события НЕ про ДЗ: олимпиады, конкурсы
     private var curIdx = -1
     private var wake: PowerManager.WakeLock? = null
     private var fetcher: Fetcher? = null
+    private val pendingForce = ArrayList<JSONObject>()
     @Volatile private var alive = true
 
     override fun onBind(i: Intent?) = null
@@ -60,6 +61,8 @@ events — события НЕ про ДЗ: олимпиады, конкурсы
             "PLAN" -> { scheduleRefresh(); scheduleLessons() }
             "START" -> startLesson(i.getIntExtra("idx", -1))
             "END" -> stopLesson()
+            "FORCE_START" -> startForce(i.getIntExtra("idx", 40))
+            "FORCE_STOP" -> stopForce()
             "STOP" -> { shutdown(); stopSelf() }
         }
         return START_STICKY
@@ -179,6 +182,35 @@ events — события НЕ про ДЗ: олимпиады, конкурсы
         if (curIdx >= 0) say("обработка записи…")
     }
 
+    private fun startForce(mins: Int) {
+        stopLesson()
+        val day = Store.today()
+        var n = 90
+        val existing = Store.sum(day)?.optJSONObject("lessons") ?: JSONObject()
+        while (existing.has(n.toString())) n++
+        curIdx = n
+        val subj = "Вне расписания (force)"
+        val r = Recorder(day, n); recorder = r
+        val startM = System.currentTimeMillis()
+        val endM = startM + mins * 60_000L
+        wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lessonscribe:force")
+        wake?.acquire((endM - startM) + 120_000)
+        recThread = Thread { r.run() }.apply { isDaemon = true; start() }
+        pendingForce.add(JSONObject().put("idx", n).put("subject", subj)
+            .put("start", fmtHM(startM)).put("end", fmtHM(endM)).put("endMillis", endM))
+        say("force-запись $mins мин (урок #$n)")
+        h.postDelayed({ if (curIdx == n) stopLesson() }, mins * 60_000L)
+    }
+
+    private fun stopForce() {
+        if (recorder != null) stopLesson() else say("force-запись не идёт")
+    }
+
+    private fun fmtHM(ms: Long): String {
+        val c = java.util.Calendar.getInstance(); c.timeInMillis = ms
+        return String.format("%02d:%02d", c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE))
+    }
+
     private fun shutdown() {
         stopLesson(); alive = false; fetcher?.destroy()
         running = false; status = "остановлено"
@@ -218,6 +250,21 @@ events — события НЕ про ДЗ: олимпиады, конкурсы
                .put("end", o.optString("end")).put("assignedDay", day)
             Store.saveLesson(day, n, obj)
             say("сводка готова: ${o.optString("subject")}")
+        }
+        val fit = pendingForce.iterator()
+        while (fit.hasNext()) {
+            val pf = fit.next()
+            val fn = pf.optInt("idx")
+            val fbusy = queued.any { it.startsWith("${day}_${fn}_") } || (curIdx == fn && recThread?.isAlive == true)
+            if (now < pf.optLong("endMillis") || fbusy) continue
+            val ftext = try { Store.txt(day, fn).readText() } catch (e: Exception) { "" }
+            val fobj = if (ftext.length < 80) JSONObject().put("summary", "Речь не распознана (тишина).")
+                       else summarize(ftext, pf.optString("subject"), day)
+            fobj.put("subject", pf.optString("subject")).put("start", pf.optString("start"))
+                .put("end", pf.optString("end")).put("assignedDay", day)
+            Store.saveLesson(day, fn, fobj)
+            fit.remove()
+            say("force-сводка готова (#$fn)")
         }
         val after = Store.sum(day)?.optJSONObject("lessons") ?: JSONObject()
         val pending = (0 until ls.length()).any { i ->
