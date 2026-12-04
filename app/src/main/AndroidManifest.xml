@@ -19,6 +19,7 @@
         </activity>
         <activity android:name=".ScheduleActivity" android:exported="false"/>
         <activity android:name=".TeachersActivity" android:exported="false"/>
+        <activity android:name=".MaxActivity" android:exported="false"/>
         <service android:name=".RecordService" android:exported="false"
             android:foregroundServiceType="microphone"/>
         <receiver android:name=".BootReceiver" android:exported="true">
