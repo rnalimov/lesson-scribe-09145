@@ -3,7 +3,6 @@ package com.example.lessonscribe
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
-import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -28,11 +27,11 @@ class MaxActivity : Activity() {
         Store.init(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0d1117")) }
         tv = TextView(this).apply { textSize = 13f; setTextColor(Color.parseColor("#e6edf3")); setPadding(20, 14, 20, 6)
-            text = "Войди в свой аккаунт MAX прямо в окне ниже (телефон + код). Потом: «Я вошёл» → «Найти чат» → «Читать»." }
+            text = "Войди в MAX в окне ниже (телефон + код). Потом: «Я вошёл» → «Найти чат» (или открой чат руками) → «Читать»." }
         root.addView(tv)
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 0, 8, 6) }
         fun bt(t: String, f: () -> Unit) = Button(this).apply { text = t; textSize = 12f; setOnClickListener { f() } }
-        bar.addView(bt("Я вошёл") { ready = true; tv.text = "Готово. «Найти чат» — автопоиск по классу, или открой чат руками и сразу «Читать»." })
+        bar.addView(bt("Я вошёл") { ready = true; tv.text = "Готово. «Найти чат» или открой чат руками, затем «Читать»." })
         bar.addView(bt("Найти чат") { findChat() })
         bar.addView(bt("Читать") { readMsgs() })
         bar.addView(bt("Дамп") { dump() })
@@ -57,11 +56,11 @@ class MaxActivity : Activity() {
     }
 
     private fun findChat() {
-        if (!ready) { tv.text = "Сначала войди в аккаунт и нажми «Я вошёл»."; return }
+        if (!ready) { tv.text = "Сначала войди и нажми «Я вошёл»."; return }
         wv.evaluateJavascript(js.getString("find").replace("__Q__", JSONObject.quote(query()))) { v ->
             val o = try { JSONObject(unwrap(v)) } catch (e: Exception) { null }
             if (o != null && o.optBoolean("ok")) tv.text = "Открыт чат: " + o.optString("name") + " → жми «Читать»."
-            else tv.text = "Не нашёл чат по «" + query() + "». Открой его руками в окне и жми «Читать». (Или задай точное имя в 🔑.)"
+            else tv.text = "Не нашёл по «" + query() + "». Открой чат руками и жми «Читать»."
         }
     }
 
@@ -73,12 +72,13 @@ class MaxActivity : Activity() {
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             val out = JSONArray()
             for (i in 0 until arr.length()) {
-                val t = arr.optString(i).trim()
-                if (t.isNotEmpty() && t.length in 2..600) out.put(JSONObject().put("day", day).put("sender", "?").put("text", t))
+                val o = arr.optJSONObject(i) ?: continue
+                val s = o.optString("s").trim(); val t = o.optString("t").trim()
+                if (t.length in 2..600) out.put(JSONObject().put("day", day).put("sender", s).put("text", t))
             }
             if (out.length() > 0) Store.appendMax(out)
             reading = false
-            tv.text = if (out.length() > 0) "Сохранено сообщений: ${out.length()}. Теперь чип «MAX» в чате." else "Не удалось прочитать (DOM не совпал). Нажми «Дамп» и пришли скрин."
+            tv.text = if (out.length() > 0) "Сохранено сообщений: ${out.length()}. Чип «MAX» в чате теперь отвечает по переписке." else "Не прочиталось. Открой именно ленту сообщений и нажми «Читать» ещё раз, либо «Дамп»."
         }
     }
 
@@ -86,7 +86,7 @@ class MaxActivity : Activity() {
         wv.evaluateJavascript(js.getString("dump")) { v ->
             val s = unwrap(v)
             Toast.makeText(this, s.take(400), Toast.LENGTH_LONG).show()
-            tv.text = "Дамп (первые 400 симв.): " + s.take(400)
+            tv.text = "Дамп: " + s.take(400)
         }
     }
 
