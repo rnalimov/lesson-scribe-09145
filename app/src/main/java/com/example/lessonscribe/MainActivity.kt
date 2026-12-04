@@ -51,6 +51,7 @@ class MainActivity : Activity() {
         row.addView(ib("▶") { RecordService.start(this, "BOOT") })
         row.addView(ib("⏹") { RecordService.start(this, "STOP") })
         row.addView(ib("🗓") { startActivity(Intent(this, ScheduleActivity::class.java)) })
+        row.addView(ib("👥") { startActivity(Intent(this, TeachersActivity::class.java)) })
         row.addView(ib("🔑") { settingsDialog() })
         row.addView(ib("🔋") { battery() })
         root.addView(row)
@@ -97,7 +98,7 @@ class MainActivity : Activity() {
         ctxSpinner.visibility = if (chat) View.VISIBLE else View.GONE
         chatRow.visibility = if (chat) View.VISIBLE else View.GONE
         if (chat) {
-            val opts = mutableListOf("Все дни"); opts.addAll(Store.days())
+            val opts = mutableListOf("Все дни", "Учителя"); opts.addAll(Store.days())
             ctxSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
             load(Store.htmlChat(busy)); scrollChat()
         } else load(if (i == 0) Store.htmlToday() else Store.htmlDays())
@@ -112,13 +113,14 @@ class MainActivity : Activity() {
         editQ.setText(""); busy = true; sendBtn.isEnabled = false
         Store.appendChat("user", msg)
         load(Store.htmlChat(busy)); scrollChat()
-        val day = if (ctxSpinner.selectedItemPosition == 0) "all" else ctxSpinner.selectedItem.toString()
+        val pos = ctxSpinner.selectedItemPosition
+        val day = when (pos) { 0 -> "all"; 1 -> "teachers"; else -> ctxSpinner.selectedItem.toString() }
         Thread {
             var reply = ""
             try {
                 val messages = JSONArray()
                 messages.put(JSONObject().put("role", "system").put("content",
-                    "Ты — ассистент школьника 6и класса. Отвечай ТОЛЬКО на основе данных ниже (сводки и расшифровки уроков). Если информации нет — честно скажи. Отвечай кратко, по-русски.\n\nДАННЫЕ:\n" + buildContext(day)))
+                    "Ты — ассистент школьника 6и класса. Отвечай ТОЛЬКО на основе данных ниже. Если информации нет — честно скажи. Отвечай кратко, по-русски.\n\nДАННЫЕ:\n" + buildContext(day)))
                 val hist = Store.loadChat()
                 for (i in maxOf(0, hist.length() - 10) until hist.length()) {
                     val m = hist.getJSONObject(i)
@@ -135,6 +137,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildContext(day: String): String {
+        if (day == "teachers") return Store.teacherContext().take(26000)
         val sb = StringBuilder()
         if (day == "all") {
             sb.append("ДЗ на сегодня:\n").append(Store.hwToday().toString()).append("\n\n")
