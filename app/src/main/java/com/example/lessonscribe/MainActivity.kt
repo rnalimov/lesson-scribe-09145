@@ -140,11 +140,26 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun scheduleText(day: String): String {
+        val p = Store.plan(day)
+        if (p == null) return "РАСПИСАНИЕ НА " + day + ": нет данных.\n"
+        val sb = StringBuilder("РАСПИСАНИЕ НА " + day + ":\n")
+        for (i in 0 until p.length()) {
+            val o = p.getJSONObject(i)
+            sb.append(o.optInt("n", i + 1)).append(". ").append(o.optString("subject"))
+              .append(" ").append(o.optString("start")).append("–").append(o.optString("end"))
+            if (o.optBoolean("cancelled")) sb.append(" [ОТМЕНЁН]")
+            sb.append("\n")
+        }
+        return sb.toString()
+    }
+
     private fun buildContext(day: String): String {
         if (day == "teachers") return Store.teacherContext().take(26000)
         if (day == "max") return Store.maxContext().take(26000)
         val sb = StringBuilder()
         if (day == "all") {
+            sb.append(scheduleText(Store.today()))
             sb.append("ДЗ на сегодня:\n").append(Store.hwToday().toString()).append("\n\n")
             sb.append("Ближайшие события:\n").append(Store.eventsUpcoming().toString()).append("\n\n")
             for (d in Store.days().take(7)) {
@@ -157,6 +172,7 @@ class MainActivity : Activity() {
             }
         } else {
             val s = Store.sum(day)
+            sb.append(scheduleText(day))
             sb.append("День ").append(day).append("\n").append(s?.optString("digest") ?: "").append("\n")
             val ls = s?.optJSONObject("lessons")
             if (ls != null) for (k in ls.keys()) {
