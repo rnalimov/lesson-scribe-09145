@@ -31,7 +31,7 @@ class MaxActivity : Activity() {
         root.addView(tv)
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 0, 8, 6) }
         fun bt(t: String, f: () -> Unit) = Button(this).apply { text = t; textSize = 12f; setOnClickListener { f() } }
-        bar.addView(bt("Я вошёл") { ready = true; tv.text = "Готово. «Найти чат» или открой чат руками, затем «Читать»." })
+        bar.addView(bt("Я вошёл") { ready = true; tv.text = "Готово. Открой чат и жми «Читать»." })
         bar.addView(bt("Найти чат") { findChat() })
         bar.addView(bt("Читать") { readMsgs() })
         bar.addView(bt("Дамп") { dump() })
@@ -68,25 +68,25 @@ class MaxActivity : Activity() {
         if (reading) return
         reading = true
         wv.evaluateJavascript(js.getString("read")) { v ->
-            val arr = try { JSONArray(unwrap(v)) } catch (e: Exception) { JSONArray() }
+            val raw = unwrap(v)
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            val out = JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val s = o.optString("s").trim(); val t = o.optString("t").trim()
-                if (t.length in 2..600) out.put(JSONObject().put("day", day).put("sender", s).put("text", t))
+            if (raw.length > 50) {
+                val arr = JSONArray()
+                arr.put(JSONObject().put("day", day).put("sender", "").put("text", raw.take(20000)))
+                Store.appendMax(arr)
+                tv.text = "Сохранено символов: ${raw.length}. Чип «MAX» в чате теперь видит переписку целиком (имена и время внутри)."
+            } else {
+                tv.text = "Текста мало (${raw.length}). Открой именно ленту сообщений и нажми «Читать» ещё раз."
             }
-            if (out.length() > 0) Store.appendMax(out)
             reading = false
-            tv.text = if (out.length() > 0) "Сохранено сообщений: ${out.length()}. Чип «MAX» в чате теперь отвечает по переписке." else "Не прочиталось. Открой именно ленту сообщений и нажми «Читать» ещё раз, либо «Дамп»."
         }
     }
 
     private fun dump() {
         wv.evaluateJavascript(js.getString("dump")) { v ->
             val s = unwrap(v)
-            Toast.makeText(this, s.take(400), Toast.LENGTH_LONG).show()
-            tv.text = "Дамп: " + s.take(400)
+            Toast.makeText(this, s.take(300), Toast.LENGTH_LONG).show()
+            tv.text = "Дамп: " + s.take(300)
         }
     }
 
