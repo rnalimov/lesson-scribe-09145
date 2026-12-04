@@ -298,7 +298,7 @@ pre{white-space:pre-wrap;font-size:12px;background:#0d1117;padding:10px;border-r
         }
         val tp = o.optJSONArray("topics")
         if (tp != null && tp.length() > 0) { sb.append("<div>"); for (j in 0 until tp.length()) sb.append("<span class='tag'>").append(esc(tp.optString(j))).append("</span>"); sb.append("</div>") }
-        val tr = try { txt(day, k.toInt()).readText().take(8000) } catch (e: Exception) { "" }
+        val tr = try { txt(day, k.toInt()).readText().take(200000) } catch (e: Exception) { "" }
         if (tr.isNotEmpty()) sb.append("<details><summary>расшифровка</summary><pre>").append(esc(tr)).append("</pre></details>")
         return sb.append("</div>").toString()
     }
