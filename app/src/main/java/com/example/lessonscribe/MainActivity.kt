@@ -179,7 +179,7 @@ class MainActivity : Activity() {
                 val o = ls.getJSONObject(k)
                 sb.append("\nУрок ").append(k).append(" ").append(o.optString("subject")).append("\n")
                 val tr = try { Store.txt(day, k.toInt()).readText() } catch (e: Exception) { "" }
-                sb.append(tr.take(20000)).append("\n")
+                sb.append(tr.take(40000)).append("\n")
             }
         }
         return sb.toString().take(26000)
