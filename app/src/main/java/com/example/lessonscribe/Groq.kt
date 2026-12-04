@@ -13,14 +13,16 @@ import java.util.concurrent.TimeUnit
 
 object Groq {
     private val http = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS).readTimeout(180, TimeUnit.SECONDS)
-        .writeTimeout(180, TimeUnit.SECONDS).build()
+        .connectTimeout(30, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS)
+        .writeTimeout(300, TimeUnit.SECONDS).build()
     private var lastStt = 0L
     private var modelsCache: List<Pair<String, Int>>? = null
     private var modelsAt = 0L
     private val badModels = HashSet<String>()
     private val BAD_SUB = listOf("whisper", "tts", "embed", "audio", "image", "safeguard",
-        "guard", "moderation", "safety", "rerank", "classif", "translat", "vision", "ocr")
+        "guard", "moderation", "safety", "rerank", "classif", "translat", "vision", "ocr",
+        "distil")
+    private val WHISPER_PROMPT = "Школьный урок. Русский язык. Учитель объясняет тему, ученики отвечают."
 
     private fun <T> netRetry(f: () -> T): T {
         for (i in 0 until 6) {
@@ -40,8 +42,9 @@ object Groq {
         return netRetry {
             val body = MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("file", wav.name, wav.asRequestBody("audio/wav".toMediaType()))
-                .addFormDataPart("model", "whisper-large-v3-turbo")
+                .addFormDataPart("model", "whisper-large-v3")
                 .addFormDataPart("language", "ru")
+                .addFormDataPart("prompt", WHISPER_PROMPT)
                 .addFormDataPart("response_format", "json")
                 .addFormDataPart("temperature", "0").build()
             val req = Request.Builder().url("https://api.groq.com/openai/v1/audio/transcriptions")
