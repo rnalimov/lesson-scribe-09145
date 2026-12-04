@@ -43,20 +43,27 @@ class MainActivity : Activity() {
         statusTv = TextView(this).apply { textSize = 12f; setTextColor(Color.parseColor("#8b949e")); setPadding(20, 14, 20, 4) }
         root.addView(statusTv)
 
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 0, 12, 4) }
         fun ib(t: String, f: () -> Unit) = Button(this).apply {
-            text = t; textSize = 14f; setOnClickListener { f() }
+            text = t; textSize = 13f; setOnClickListener { f() }
             setBackgroundColor(Color.parseColor("#21262d")); setTextColor(Color.parseColor("#e6edf3"))
         }
-        row.addView(ib("▶") { RecordService.start(this, "BOOT") })
-        row.addView(ib("⏹") { RecordService.start(this, "STOP") })
-        row.addView(ib("🗓") { startActivity(Intent(this, ScheduleActivity::class.java)) })
-        row.addView(ib("👥") { startActivity(Intent(this, TeachersActivity::class.java)) })
-        row.addView(ib("💬") { startActivity(Intent(this, MaxActivity::class.java)) })
-        row.addView(ib("🧹") { Store.clearChat(); if (tab == 2) { load(Store.htmlChat(busy)); scrollChat() } })
-        row.addView(ib("🔑") { settingsDialog() })
-        row.addView(ib("🔋") { battery() })
-        root.addView(row)
+        fun mkRow(vararg items: Pair<String, () -> Unit>): LinearLayout {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 0, 8, 2) }
+            for ((t, f) in items) r.addView(ib(t, f), LinearLayout.LayoutParams(0, -2, 1f))
+            return r
+        }
+        root.addView(mkRow(
+            "▶" to { RecordService.start(this, "BOOT") },
+            "⏹" to { RecordService.start(this, "STOP") },
+            "🗓" to { startActivity(Intent(this, ScheduleActivity::class.java)) },
+            "👥" to { startActivity(Intent(this, TeachersActivity::class.java)) }
+        ))
+        root.addView(mkRow(
+            "💬" to { startActivity(Intent(this, MaxActivity::class.java)) },
+            "🧹" to { Store.clearChat(); if (tab == 2) { load(Store.htmlChat(busy)); scrollChat() } },
+            "🔑" to { settingsDialog() },
+            "🔋" to { battery() }
+        ))
 
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 4, 12, 4) }
         tabBtns = listOf(
