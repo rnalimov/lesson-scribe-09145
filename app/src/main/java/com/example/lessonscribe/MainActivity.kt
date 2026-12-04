@@ -64,6 +64,10 @@ class MainActivity : Activity() {
             "🔑" to { settingsDialog() },
             "🔋" to { battery() }
         ))
+        root.addView(mkRow(
+            "⏺ 40м" to { RecordService.start(this, "FORCE_START", 40) },
+            "⏹ force" to { RecordService.start(this, "FORCE_STOP") }
+        ))
 
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 4, 12, 4) }
         tabBtns = listOf(
