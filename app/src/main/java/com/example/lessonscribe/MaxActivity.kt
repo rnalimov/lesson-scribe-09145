@@ -19,11 +19,12 @@ import java.util.Date
 import java.util.Locale
 
 class MaxActivity : Activity() {
-    private val h = Handler(Looper.getMainLooper())
     private lateinit var wv: WebView
     private lateinit var tv: TextView
     private var ready = false
     private var reading = false
+
+    private val js by lazy { JSONObject(assets.open("max_js.json").bufferedReader().use { it.readText() }) }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -47,7 +48,7 @@ class MaxActivity : Activity() {
         root.addView(wv, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         wv.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView?, url: String?) { /* ждём ручного логина */ }
+            override fun onPageFinished(view: WebView?, url: String?) { }
         }
         wv.loadUrl(Store.maxUrl)
     }
@@ -62,8 +63,7 @@ class MaxActivity : Activity() {
 
     private fun findChat() {
         if (!ready) { tv.text = "Сначала войди в аккаунт и нажми «Я вошёл»."; return }
-        val js = JS_FIND.replace("__Q__", JSONObject.quote(query()))
-        wv.evaluateJavascript(js) { v ->
+        wv.evaluateJavascript(js.getString("find").replace("__Q__", JSONObject.quote(query()))) { v ->
             val o = try { JSONObject(unwrap(v)) } catch (e: Exception) { null }
             runOnUiThread {
                 if (o != null && o.optBoolean("ok")) tv.text = "Открыт чат: " + o.optString("name") + " → жми «Читать»."
@@ -75,7 +75,7 @@ class MaxActivity : Activity() {
     private fun readMsgs() {
         if (reading) return
         reading = true
-        wv.evaluateJavascript(JS_READ) { v ->
+        wv.evaluateJavascript(js.getString("read")) { v ->
             val arr = try { JSONArray(unwrap(v)) } catch (e: Exception) { JSONArray() }
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             val out = JSONArray()
@@ -85,17 +85,14 @@ class MaxActivity : Activity() {
             }
             if (out.length() > 0) Store.appendMax(out)
             reading = false
-            runOnUiThread { tv.text = if (out.length() > 0) "Сохранено сообщений: ${out.length()}. Теперь чип «MAX» в чате." else "Не удалось прочитать сообщения (DOM не совпал). Нажми «Дамп» и пришли скрин." }
+            runOnUiThread { tv.text = if (out.length() > 0) "Сохранено сообщений: ${out.length()}. Теперь чип «MAX» в чате." else "Не удалось прочитать (DOM не совпал). Нажми «Дамп» и пришли скрин." }
         }
     }
 
     private fun dump() {
-        wv.evaluateJavascript(JS_DUMP) { v ->
+        wv.evaluateJavascript(js.getString("dump")) { v ->
             val s = unwrap(v)
-            runOnUiThread {
-                Toast.makeText(this, s.take(400), Toast.LENGTH_LONG).show()
-                tv.text = "Дамп (первые 400 симв.): " + s.take(400)
-            }
+            runOnUiThread { Toast.makeText(this, s.take(400), Toast.LENGTH_LONG).show(); tv.text = "Дамп (первые 400 симв.): " + s.take(400) }
         }
     }
 
@@ -104,8 +101,5 @@ class MaxActivity : Activity() {
             if (v == null || v == "null" || v.isEmpty()) return ""
             return try { JSONArray("[$v]").getString(0) } catch (e: Exception) { v }
         }
-        val JS_FIND = r"""(function(){var Q=__Q__;function n(s){return (s||'').replace(/\s+/g,' ').trim();}var L=document.querySelectorAll('body *');for(var i=0;i<L.length;i++){if(L[i].children.length!==0)continue;var s=n(L[i].textContent);if(s.length>=2&&s.length<=60&&s.toLowerCase().indexOf(Q)>=0){var t=L[i];for(var k=0;k<6&&t;k++){var g=t.tagName;if(g==='A'||g==='BUTTON'||g==='LI'||t.onclick||t.getAttribute('role')==='button')break;t=t.parentElement;}try{(t||L[i]).click();return JSON.stringify({ok:true,name:s});}catch(e){}}}return JSON.stringify({ok:false});})()"""
-        val JS_READ = r"""(function(){function n(s){return (s||'').replace(/\s+/g,' ').trim();}var W=window.innerWidth;var all=document.querySelectorAll('body *');var best=null,bestCount=0;for(var i=0;i<all.length;i++){var e=all[i];var st=window.getComputedStyle(e);if(st.overflowY!=='auto'&&st.overflowY!=='scroll')continue;var r=e.getBoundingClientRect();if(r.left<W*0.35||r.height<150)continue;var c=e.querySelectorAll('*').length;if(c>bestCount){bestCount=c;best=e;}}if(!best)return JSON.stringify([]);var kids=best.children;var out=[];for(var i=0;i<kids.length;i++){var txt=n(kids[i].innerText||kids[i].textContent);if(!txt)continue;var lines=txt.split('\n').map(function(x){return x.trim();}).filter(function(x){return x&&!/^\d{1,2}:\d{2}${'$'}/.test(x)&&!/^(сегодня|вчера|пн|вт|ср|чт|пт|сб|вс)/i.test(x);});var joined=lines.join(' ');if(joined.length>=2&&joined.length<=600)out.push(joined);}return JSON.stringify(out.slice(-100));})()"""
-        val JS_DUMP = r"""(function(){function n(s){return (s||'').replace(/\s+/g,' ').trim();}var L=document.querySelectorAll('body *');var leaves=[];for(var i=0;i<L.length;i++){if(L[i].children.length===0){var s=n(L[i].textContent);if(s.length>=2&&s.length<=50)leaves.push(s);}}var scrollers=[];for(var i=0;i<L.length;i++){var st=window.getComputedStyle(L[i]);if((st.overflowY==='auto'||st.overflowY==='scroll')&&L[i].getBoundingClientRect().height>150)scrollers.push(L[i].tagName+'#'+L[i].children.length);}return JSON.stringify({url:location.href,leafCount:leaves.length,sample:leaves.slice(0,25),scrollers:scrollers.slice(0,10)});})()"""
     }
 }
