@@ -3,7 +3,9 @@ package com.example.lessonscribe
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -13,7 +15,12 @@ import kotlin.math.sqrt
 class Recorder(val day: String, val idx: Int) {
     @Volatile var stop = false
     private val sr = 16000
-    private val frame = 480
+    private val frame = 480             // 30 мс кадр
+    private val segMaxSec = 240         // 4 минуты — лучше контекст для Whisper
+    private val silenceRms = 120.0      // ниже — тишина/гул, не пишем
+    private val speechRmsOn = 350.0     // выше — началась речь
+    private val speechRmsOff = 200.0    // ниже 1.5 с — конец фразы
+    private val preMillis = 240         // предбуфер, чтобы не тершать начало фразы
 
     fun run() {
         val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -23,22 +30,29 @@ class Recorder(val day: String, val idx: Int) {
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf * 2, sr * 2))
         } catch (e: Exception) { return }
         if (ar.state != AudioRecord.STATE_INITIALIZED) { ar.release(); return }
-        try {
-            if (AutomaticGainControl.isAvailable())
-                AutomaticGainControl.create(ar.audioSessionId)?.enabled = true
-        } catch (e: Exception) {}
+
+        // встроенные шумодавы Android (работают на уровне аудиосистемы, не жрут батарею)
+        val sid = ar.audioSessionId
+        try { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sid)?.enabled = true } catch (e: Exception) {}
+        try { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(sid)?.enabled = true } catch (e: Exception) {}
+        try { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(sid)?.enabled = true } catch (e: Exception) {}
+
         ar.startRecording()
         val buf = ShortArray(frame)
-        var gain = 3.0; var floor = 300.0
-        var active = false; var voiced = 0; var silence = 0; var segStart = 0L
+        val preFrames = preMillis / (frame * 1000 / sr)
+        val pre = ArrayDeque<Pair<ShortArray, Boolean>>(preFrames + 2)
         val seg = ArrayList<ShortArray>()
-        val pre = ArrayDeque<ShortArray>()
-        var carry = ArrayList<ShortArray>(); var carryStart = 0L
+        var recording = false
+        var silentFrames = 0
+        var segStart = 0L
+        val noiseFloor = doubleArrayOf(100.0)
+        val rmsHist = ArrayDeque<Double>(50)      // 1.5 с окно для RMS-тренда
 
         fun flush(force: Boolean) {
             if (seg.isEmpty()) return
-            if (seg.size * 0.03 < 6 && !force) { carry = ArrayList(seg); carryStart = segStart }
-            else { writeWav(File(Store.queue(), "${day}_${idx}_${segStart}.wav"), seg) }
+            val dur = seg.size * 0.03
+            if (dur < 6.0 && !force) { seg.clear(); return }
+            writeWav(File(Store.queue(), "${day}_${idx}_${segStart}.wav"), seg)
             seg.clear()
         }
 
@@ -48,30 +62,41 @@ class Recorder(val day: String, val idx: Int) {
             var sum = 0.0
             for (i in 0 until n) { val v = buf[i].toDouble(); sum += v * v }
             val rms = sqrt(sum / n)
-            if (rms > 60) gain += 0.08 * ((2500.0 / rms).coerceIn(3.0, 15.0) - gain)
-            val out = ShortArray(n) { i -> (buf[i] * gain).toInt().coerceIn(-32768, 32767).toShort() }
-            var s2 = 0.0
-            for (v in out) { val d = v.toDouble(); s2 += d * d }
-            val rms2 = sqrt(s2 / n)
-            val speech = rms2 > maxOf(floor * 3.5, 260.0)
-            floor = if (!speech) 0.995 * floor + 0.005 * rms2 else floor + 0.0002 * (rms2 - floor)
-            if (!active) {
-                pre.addLast(out); if (pre.size > 5) pre.removeFirst()
-                voiced = if (speech) voiced + 1 else 0
-                if (voiced >= 4) {
-                    active = true; silence = 0
-                    if (carry.isNotEmpty()) { seg.addAll(carry); segStart = carryStart; carry = ArrayList() }
-                    else segStart = System.currentTimeMillis() - pre.size * 30L
-                    seg.addAll(pre); pre.clear()
+
+            // адаптивный порог: следим за «полом» шума класса
+            if (rms < noiseFloor[0] * 3) {
+                noiseFloor[0] = 0.995 * noiseFloor[0] + 0.005 * rms
+            }
+            rmsHist.addLast(rms)
+            if (rmsHist.size > 50) rmsHist.removeFirst()
+            val trendAvg = if (rmsHist.isEmpty()) 0.0 else rmsHist.sum() / rmsHist.size
+            val isVoice = rms > maxOf(speechRmsOn, noiseFloor[0] * 3.5) ||
+                         (rms > speechRmsOff && trendAvg > maxOf(noiseFloor[0] * 2.5, speechRmsOff * 0.8))
+
+            if (!recording) {
+                pre.addLast(Pair(buf.copyOf(), isVoice))
+                if (pre.size > preFrames) pre.removeFirst()
+                if (isVoice) {
+                    recording = true
+                    segStart = System.currentTimeMillis() - pre.size * (frame * 1000 / sr)
+                    for (p in pre) seg.add(p.first)
+                    pre.clear()
+                    silentFrames = 0
                 }
             } else {
-                seg.add(out)
-                silence = if (speech) 0 else silence + 1
-                if (silence >= 50 || seg.size * 0.03 >= 150) { flush(false); active = false; voiced = 0 }
+                seg.add(buf.copyOf())
+                silentFrames = if (isVoice) 0 else silentFrames + 1
+                val segDur = seg.size * 0.03
+                // конец сегмента: пауза 1.5 с ИЛИ достигнут лимит
+                if (silentFrames >= 50 || segDur >= segMaxSec) {
+                    flush(false)
+                    recording = false
+                    silentFrames = 0
+                }
             }
         }
-        if (active) flush(true)
-        if (carry.isNotEmpty()) { seg.addAll(carry); segStart = carryStart; carry = ArrayList(); flush(true) }
+
+        if (recording) flush(true)
         try { ar.stop() } catch (e: Exception) {}
         ar.release()
     }
