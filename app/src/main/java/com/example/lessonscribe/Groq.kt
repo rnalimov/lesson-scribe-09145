@@ -158,8 +158,8 @@ object Groq {
         val sys = JSONObject().put("role", "system").put("content", system)
         val items = ArrayList<JSONObject>()
         for (i in 0 until history.length()) { val m = history.optJSONObject(i) ?: continue; items.add(m) }
-        fun sizeOf(list: List<JSONObject>): Int = system.length + list.sumOf { it.optString("content").length }
-        while (items.isNotEmpty() && sizeOf(items) > 24000) items.removeAt(0)
+        fun sizeOf(list: List<JSONObject>): Int = list.sumOf { it.optString("content").length }
+        while (items.size > 1 && sizeOf(items) > 24000) items.removeAt(0)
         var attempt = 0
         while (true) {
             val msgs = JSONArray().put(sys)
