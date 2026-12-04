@@ -27,6 +27,7 @@ class TeachersActivity : Activity() {
     private var saved = false
     private val startAt = System.currentTimeMillis()
 
+    private val js by lazy { JSONObject(assets.open("teachers_js.json").bufferedReader().use { it.readText() }) }
     private val todayWd: Int get() = (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7
 
     override fun onCreate(b: Bundle?) {
@@ -35,7 +36,6 @@ class TeachersActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0d1117")) }
         tv = TextView(this).apply { textSize = 13f; setTextColor(Color.parseColor("#e6edf3")); setPadding(20, 16, 20, 6); text = "загрузка…" }
         root.addView(tv)
-        // скрытый контейнер: WebView должен быть прикреплён к окну, но не виден
         val pool = FrameLayout(this).apply { visibility = View.INVISIBLE }
         root.addView(pool, LinearLayout.LayoutParams(-1, 1))
         val stop = Button(this).apply { text = "Стоп / сохранить сейчас"; setOnClickListener { finishSave() } }
@@ -104,8 +104,8 @@ class TeachersActivity : Activity() {
         fun advance() {
             if (stopped || state == AgentState.DEAD) return
             when (state) {
-                AgentState.CLICK_T -> eval(JS_CLICK_T) { go(AgentState.WAIT_LIST) }
-                AgentState.WAIT_LIST -> eval(JS_NAMES) { v ->
+                AgentState.CLICK_T -> eval(js.getString("clickT")) { go(AgentState.WAIT_LIST) }
+                AgentState.WAIT_LIST -> eval(js.getString("names")) { v ->
                     val o = obj(v)
                     val found = o != null && o.optBoolean("found")
                     if (found && !discovered) { discovered = true; val arr = o!!.optJSONArray("names")
@@ -117,9 +117,9 @@ class TeachersActivity : Activity() {
                 AgentState.PICK -> {
                     if (names.isEmpty()) { die(); return }
                     current = names.removeFirst(); loadStall = 0
-                    eval(JS_CLICK_NAME.replace("__N__", JSONObject.quote(current))) { go(AgentState.READ) }
+                    eval(js.getString("clickName").replace("__N__", JSONObject.quote(current))) { go(AgentState.READ) }
                 }
-                AgentState.READ -> eval(JS_READ) { v ->
+                AgentState.READ -> eval(js.getString("read")) { v ->
                     val o = obj(v)
                     if (o == null) { loadStall++; if (loadStall > 25) back() else go(AgentState.READ, 1200); return@eval }
                     if (!o.optBoolean("hasTimes")) { loadStall++; if (loadStall > 25) back() else go(AgentState.READ, 1200); return@eval }
@@ -132,15 +132,15 @@ class TeachersActivity : Activity() {
                         val wd = o.optInt("wd", -1)
                         val dir = if (wd in 0..6 && wd < todayWd) "next" else "prev"
                         loadStall++
-                        if (loadStall > 12) back() else eval(JS_DIR.replace("__D__", JSONObject.quote(dir))) { go(AgentState.READ, 1200) }
+                        if (loadStall > 12) back() else eval(js.getString("dir").replace("__D__", JSONObject.quote(dir))) { go(AgentState.READ, 1200) }
                     }
                 }
-                AgentState.BACK_T -> eval(JS_CLICK_T) { loadStall = 0; go(AgentState.WAIT_LIST) }
+                AgentState.BACK_T -> eval(js.getString("clickT")) { loadStall = 0; go(AgentState.WAIT_LIST) }
                 else -> {}
             }
         }
         private fun back() { go(AgentState.BACK_T, 300) }
-        private fun eval(js: String, cb: (String?) -> Unit) { try { wv.evaluateJavascript(js) { raw -> cb(raw) } } catch (e: Exception) { cb(null) } }
+        private fun eval(code: String, cb: (String?) -> Unit) { try { wv.evaluateJavascript(code) { raw -> cb(raw) } } catch (e: Exception) { cb(null) } }
         private fun obj(v: String?): JSONObject? { val s = unwrap(v); return try { JSONObject(s) } catch (e: Exception) { null } }
     }
 
@@ -150,10 +150,5 @@ class TeachersActivity : Activity() {
             if (v == null || v == "null" || v.isEmpty()) return ""
             return try { JSONArray("[$v]").getString(0) } catch (e: Exception) { v }
         }
-        val JS_CLICK_T = r"""(function(){function n(s){return (s||'').replace(/\s+/g,' ').trim();}var L=document.querySelectorAll('body *');for(var i=0;i<L.length;i++){if(L[i].children.length===0&&n(L[i].textContent).toUpperCase()==='УЧИТЕЛЯ'){var t=L[i];for(var k=0;k<5&&t;k++){var g=t.tagName;if(g==='A'||g==='BUTTON'||t.onclick)break;t=t.parentElement;}try{(t||L[i]).click();return JSON.stringify({ok:true});}catch(e){}}}return JSON.stringify({ok:false});})()"""
-        val JS_NAMES = r"""(function(){function n(s){return (s||'').replace(/\s+/g,' ').trim();}var L=document.querySelectorAll('body *');var times=0,names=[],seen={};for(var i=0;i<L.length;i++){if(L[i].children.length!==0)continue;var s=n(L[i].textContent);if(/^\d{1,2}[.:]\d{2}${'$'}/.test(s)){times++;continue;}if(/^[А-ЯЁ][а-яё]+\s+[А-ЯЁ]\.[А-ЯЁ]?\.${'$'}/.test(s)&&!seen[s]){seen[s]=1;names.push(s);}}return JSON.stringify({found:(times===0&&names.length>=3),names:names});})()"""
-        val JS_CLICK_NAME = r"""(function(){var NAME=__N__;function n(s){return (s||'').replace(/\s+/g,' ').trim();}var L=document.querySelectorAll('body *');for(var i=0;i<L.length;i++){if(L[i].children.length===0&&n(L[i].textContent).toUpperCase()===NAME.toUpperCase()){var t=L[i];for(var k=0;k<5&&t;k++){var g=t.tagName;if(g==='A'||g==='BUTTON'||t.onclick)break;t=t.parentElement;}try{(t||L[i]).click();return JSON.stringify({ok:true});}catch(e){}}}return JSON.stringify({ok:false});})()"""
-        val JS_READ = r"""(function(){function n(s){return (s||'').replace(/\s+/g,' ').trim();}var MO=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];var W=['воскресенье','понедельник','вторник','среда','четверг','пятница','суббота'];var now=new Date();var L=document.querySelectorAll('body *');var leaves=[];for(var i=0;i<L.length;i++){if(L[i].children.length===0)leaves.push(L[i]);}var times=[];var dateEl=null;for(var i=0;i<leaves.length;i++){var s=n(leaves[i].textContent);if(/^\d{1,2}[.:]\d{2}${'$'}/.test(s))times.push(leaves[i]);if(!dateEl&&/,/.test(s)&&s.length<60){var low=s.toLowerCase();for(var j=1;j<W.length;j++){if(low.indexOf(W[j])>=0){dateEl=leaves[i];break;}}}}var wd=-1,isToday=false;if(dateEl){var low=n(dateEl.textContent).toLowerCase();for(var j=1;j<W.length;j++){if(low.indexOf(W[j])>=0){wd=j-1;break;}}var m=low.match(/(\d{1,2})\s+([а-яё]+)/);if(m){var d=parseInt(m[1],10),mi=MO.indexOf(m[2]);isToday=(mi===now.getMonth()&&d===now.getDate()&&wd===(now.getDay()+6)%7);}}var hasTimes=times.length>=2;var lessons=[];var seen={};for(var i=0;i+1<times.length;i++){var a=times[i],b=times[i+1];if(a.parentElement!==b.parentElement)continue;var s1=n(a).replace('.',':'),s2=n(b).replace('.',':');var k=s1+'-'+s2;if(seen[k])continue;var row=a.parentElement;for(var q=0;q<4&&row;q++){if((row.innerText||'').length>s1.length+s2.length+10)break;row=row.parentElement;}if(!row)continue;var lines=(row.innerText||n(row)).split('\n');var subj='',num=0;for(var j=0;j<lines.length;j++){var ln=n(lines[j]);if(!ln)continue;if(/^\d{1,2}[.:]\d{2}${'$'}/.test(ln))continue;if(/^\d{1,2}${'$'}/.test(ln)){if(!num)num=parseInt(ln,10);continue;}if(/[А-ЯЁ]\.[А-ЯЁ]\./.test(ln)||/группа/i.test(ln))continue;subj=ln;break;}if(!subj)continue;seen[k]=1;lessons.push({n:num||(lessons.length+1),start:s1,end:s2,subject:subj});}return JSON.stringify({wd:wd,isToday:isToday,hasTimes:hasTimes,lessons:lessons});})()"""
-        val JS_DIR = r"""(function(){var DIR=__D__;function n(s){return (s||'').replace(/\s+/g,' ').trim();}var W=['воскресенье','понедельник','вторник','среда','четверг','пятница','суббота'];var L=document.querySelectorAll('body *');var dateEl=null;for(var i=0;i<L.length;i++){if(L[i].children.length!==0)continue;var s=n(L[i].textContent);if(/,/.test(s)&&s.length<60){var low=s.toLowerCase();for(var j=1;j<W.length;j++){if(low.indexOf(W[j])>=0){dateEl=L[i];break;}}if(dateEl)break;}}if(!dateEl)return JSON.stringify({ok:false});var bar=dateEl.parentElement;for(var i=0;i<3&&bar;i++){if(bar.querySelectorAll('a,button,img').length>=2)break;bar=bar.parentElement;}if(!bar)return JSON.stringify({ok:false});var cand=[].slice.call(bar.querySelectorAll('a,button,img'));cand=cand.filter(function(e){var r=e.getBoundingClientRect();return r.width>0&&r.width<100&&r.height>0;});cand.sort(function(a,b){return a.getBoundingClientRect().left-b.getBoundingClientRect().left;});if(cand.length<2)return JSON.stringify({ok:false});var t=(DIR==='next')?cand[cand.length-1]:cand[0];try{t.click();return JSON.stringify({ok:true});}catch(e){return JSON.stringify({ok:false});}})()"""
     }
 }
