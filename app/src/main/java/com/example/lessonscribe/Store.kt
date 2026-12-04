@@ -24,6 +24,15 @@ object Store {
     var chatModel: String
         get() = prefs.getString("model", "") ?: ""
         set(v) { prefs.edit().putString("model", v).apply() }
+    var agentPool: Int
+        get() = prefs.getInt("pool", 8)
+        set(v) { prefs.edit().putInt("pool", v.coerceIn(1, 12)).apply() }
+    var maxUrl: String
+        get() = prefs.getString("maxurl", "https://web.max.ru") ?: "https://web.max.ru"
+        set(v) { prefs.edit().putString("maxurl", v).apply() }
+    var maxQuery: String
+        get() = prefs.getString("maxq", "") ?: ""
+        set(v) { prefs.edit().putString("maxq", v).apply() }
 
     fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     fun dir(n: String): File = File(app.filesDir, n).apply { mkdirs() }
@@ -106,18 +115,39 @@ object Store {
         return out
     }
 
+    // ---------- чат ----------
     private fun chatFile() = File(app.filesDir, "chat.json")
     fun loadChat(): JSONArray = try { JSONArray(chatFile().readText()) } catch (e: Exception) { JSONArray() }
     @Synchronized fun appendChat(role: String, content: String) {
         val a = loadChat(); a.put(JSONObject().put("role", role).put("content", content))
         chatFile().writeText(a.toString())
     }
+    fun clearChat() { chatFile().delete() }
+
+    // анти-спам: схлопываем повторы, режем длину, ловим цикл
+    fun sanitize(raw: String): String {
+        val t = raw.trim()
+        if (t.isEmpty()) return ""
+        val parts = Regex("(?<=[.!?])\\s+").split(t).map { it.trim() }.filter { it.isNotEmpty() }
+        val out = ArrayList<String>(); var prev = ""
+        for (p in parts) {
+            val pn = p.lowercase().replace(Regex("\\s+"), " ").trim()
+            if (pn == prev) continue
+            out.add(p); prev = pn
+        }
+        var res = out.joinToString(" ")
+        if (parts.size >= 6) {
+            val uniq = parts.map { it.lowercase().replace(Regex("\\s+"), " ").trim() }.distinct().size
+            if (uniq * 3 < parts.size)
+                return "Модель зациклилась (повторяющийся мусор). Нажми 🧹 «Очистить чат» и повтори вопрос."
+        }
+        if (res.length > 1800) res = res.substring(0, 1800) + "…"
+        return res
+    }
 
     // ---------- учителя ----------
     private fun tFile(n: String) = File(dir("teachers"), n)
     fun teachersWeek(): JSONObject? = try { JSONObject(tFile("week.json").readText()) } catch (e: Exception) { null }
-
-    // res = name -> { "<wd>": lessons[] } ; дописываем/обновляем текущий день в накопленную неделю
     @Synchronized fun mergeTeachersDay(res: JSONObject) {
         val week = teachersWeek() ?: JSONObject()
         for (name in res.keys()) {
@@ -128,7 +158,6 @@ object Store {
         }
         tFile("week.json").writeText(week.toString())
     }
-
     private fun mins(s: String): Int {
         val p = s.split(":"); if (p.size != 2) return -1
         val h = p[0].toIntOrNull() ?: return -1; val m = p[1].toIntOrNull() ?: return -1
@@ -139,7 +168,7 @@ object Store {
     fun teacherContext(): String {
         val wk = teachersWeek()
         if (wk == null || wk.length() == 0)
-            return "Данных по учителям нет. Нажми кнопку 👥 и дождись окончания сбора (текущий день). Запускай 👥 каждый учебный день — к концу недели накопится актуальная карта занятости."
+            return "Данных по учителям нет. Нажми 👥 и дождись сбора (текущий день). Запускай 👥 каждый учебный день — накопится неделя."
         val busy = HashMap<String, HashMap<Int, MutableList<IntArray>>>()
         val subj = HashMap<String, LinkedHashSet<String>>()
         val envS = IntArray(7) { Int.MAX_VALUE }
@@ -186,8 +215,7 @@ object Store {
                     cur = maxOf(cur, iv[1])
                 }
                 if (envE[wd] - cur >= 5) free.add(hm(cur) + "-" + hm(envE[wd]))
-                val label = WDS[wd] + " своб " + (if (free.isEmpty()) "занят весь день" else free.joinToString(", "))
-                parts.add(label)
+                parts.add(WDS[wd] + " своб " + (if (free.isEmpty()) "занят весь день" else free.joinToString(", ")))
             }
             if (parts.isEmpty()) continue
             val sj = subj[name]
@@ -195,7 +223,30 @@ object Store {
             sb.append(head).append(": ").append(parts.joinToString(" · ")).append("\n")
         }
         val res = sb.toString()
-        return if (res.length > 26000) res.substring(0, 26000) + "\n…(список обрезан)" else res
+        return if (res.length > 26000) res.substring(0, 26000) + "\n…(обрезано)" else res
+    }
+
+    // ---------- MAX ----------
+    private fun maxFile() = File(app.filesDir, "max.json")
+    fun loadMax(): JSONArray = try { JSONArray(maxFile().readText()) } catch (e: Exception) { JSONArray() }
+    @Synchronized fun appendMax(arr: JSONArray) {
+        val cur = loadMax()
+        for (i in 0 until arr.length()) cur.put(arr.getJSONObject(i))
+        while (cur.length() > 300) cur.remove(0)
+        maxFile().writeText(cur.toString())
+    }
+    fun maxContext(): String {
+        val a = loadMax()
+        if (a.length() == 0) return "Сообщений из чата MAX нет. Открой 💬 MAX, войди в аккаунт, найди чат класса и нажми «Читать»."
+        val sb = StringBuilder("Сообщения из школьного чата MAX (последние):\n")
+        val from = maxOf(0, a.length() - 150)
+        for (i in from until a.length()) {
+            val o = a.getJSONObject(i)
+            sb.append(o.optString("day")).append(" ").append(o.optString("sender")).append(": ")
+              .append(o.optString("text")).append("\n")
+        }
+        val res = sb.toString()
+        return if (res.length > 24000) res.substring(res.length - 24000) else res
     }
 
     // ---------- HTML ----------
@@ -222,7 +273,7 @@ ul{margin:4px 0;padding-left:20px}li{margin:3px 0}
 .muted{color:#8b949e;font-size:13px}
 .badge{display:inline-block;background:#21262d;border-radius:8px;padding:1px 8px;font-size:12px;color:#8b949e;margin-left:6px}
 .date{display:inline-block;background:#a371f722;color:#a371f7;border-radius:8px;padding:1px 8px;font-size:12px;margin-right:8px}
-.tag{display:inline-block;background:#21262d;border-radius:14px;padding:2px 10px;margin:3px 4px 0 0;font-size:12px}
+.tag{display:inline-block;background:#222a3a;border-radius:14px;padding:2px 10px;margin:3px 4px 0 0;font-size:12px}
 details{margin-top:8px}summary{color:#58a6ff;font-size:13px}
 pre{white-space:pre-wrap;font-size:12px;background:#0d1117;padding:10px;border-radius:8px;max-height:260px;overflow:auto}
 .empty{color:#8b949e;font-size:13px;padding:6px 0}
@@ -306,7 +357,7 @@ pre{white-space:pre-wrap;font-size:12px;background:#0d1117;padding:10px;border-r
     fun htmlChat(busyNow: Boolean = false): String {
         val sb = StringBuilder(head())
         val ch = loadChat()
-        if (ch.length() == 0) sb.append("<div class='empty'>задай вопрос про уроки — ИИ ответит по расшифровкам. Для вопросов о свободном времени учителей выбери чип «Учителя» (данные собираются кнопкой 👥, запускай её каждый учебный день, чтобы накопилась неделя).</div>")
+        if (ch.length() == 0) sb.append("<div class='empty'>Спрашивай про уроки (чип «Все дни»), учителей (чип «Учителя», данные через 👥) или чат MAX (чип «MAX», данные через 💬). Кнопка 🧹 очищает историю чата.</div>")
         for (i in 0 until ch.length()) {
             val m = ch.getJSONObject(i)
             sb.append("<div class='msg ").append(if (m.optString("role") == "user") "user" else "ai").append("'>")
