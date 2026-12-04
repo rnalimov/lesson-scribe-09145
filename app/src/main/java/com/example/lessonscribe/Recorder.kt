@@ -16,10 +16,10 @@ class Recorder(val day: String, val idx: Int) {
     @Volatile var stop = false
     private val sr = 16000
     private val frame = 480             // 30 мс кадр
-    private val segMaxSec = 240         // 4 минуты — лучше контекст для Whisper
-    private val silenceRms = 120.0      // ниже — тишина/гул, не пишем
-    private val speechRmsOn = 350.0     // выше — началась речь
-    private val speechRmsOff = 200.0    // ниже 1.5 с — конец фразы
+    private val segMaxSec = 120         // 4 минуты — лучше контекст для Whisper
+    private val silenceRms = 40.0      // ниже — тишина/гул, не пишем
+    private val speechRmsOn = 180.0     // выше — началась речь
+    private val speechRmsOff = 100.0    // ниже 1.5 с — конец фразы
     private val preMillis = 240         // предбуфер, чтобы не тершать начало фразы
 
     fun run() {
@@ -51,7 +51,7 @@ class Recorder(val day: String, val idx: Int) {
         fun flush(force: Boolean) {
             if (seg.isEmpty()) return
             val dur = seg.size * 0.03
-            if (dur < 6.0 && !force) { seg.clear(); return }
+            if (dur < 2.0 && !force) { seg.clear(); return }
             writeWav(File(Store.queue(), "${day}_${idx}_${segStart}.wav"), seg)
             seg.clear()
         }
@@ -70,8 +70,8 @@ class Recorder(val day: String, val idx: Int) {
             rmsHist.addLast(rms)
             if (rmsHist.size > 50) rmsHist.removeFirst()
             val trendAvg = if (rmsHist.isEmpty()) 0.0 else rmsHist.sum() / rmsHist.size
-            val isVoice = rms > maxOf(speechRmsOn, noiseFloor[0] * 3.5) ||
-                         (rms > speechRmsOff && trendAvg > maxOf(noiseFloor[0] * 2.5, speechRmsOff * 0.8))
+            val isVoice = rms > maxOf(speechRmsOn, noiseFloor[0] * 2.2) ||
+                         (rms > speechRmsOff && trendAvg > maxOf(noiseFloor[0] * 1.6, speechRmsOff * 0.7))
 
             if (!recording) {
                 pre.addLast(Pair(buf.copyOf(), isVoice))
