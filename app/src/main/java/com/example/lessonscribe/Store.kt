@@ -115,8 +115,19 @@ object Store {
 
     // ---------- учителя ----------
     private fun tFile(n: String) = File(dir("teachers"), n)
-    fun saveTeachersWeek(o: JSONObject) { tFile("week.json").writeText(o.toString()) }
     fun teachersWeek(): JSONObject? = try { JSONObject(tFile("week.json").readText()) } catch (e: Exception) { null }
+
+    // res = name -> { "<wd>": lessons[] } ; дописываем/обновляем текущий день в накопленную неделю
+    @Synchronized fun mergeTeachersDay(res: JSONObject) {
+        val week = teachersWeek() ?: JSONObject()
+        for (name in res.keys()) {
+            val byWd = res.optJSONObject(name) ?: continue
+            val wb = week.optJSONObject(name) ?: JSONObject()
+            for (wd in byWd.keys()) wb.put(wd, byWd.getJSONArray(wd))
+            week.put(name, wb)
+        }
+        tFile("week.json").writeText(week.toString())
+    }
 
     private fun mins(s: String): Int {
         val p = s.split(":"); if (p.size != 2) return -1
@@ -128,8 +139,7 @@ object Store {
     fun teacherContext(): String {
         val wk = teachersWeek()
         if (wk == null || wk.length() == 0)
-            return "Данных по учителям нет. Нажми кнопку 👥 в приложении и дождись окончания сбора (несколько минут)."
-        // name -> wd -> list of [start,end]
+            return "Данных по учителям нет. Нажми кнопку 👥 и дождись окончания сбора (текущий день). Запускай 👥 каждый учебный день — к концу недели накопится актуальная карта занятости."
         val busy = HashMap<String, HashMap<Int, MutableList<IntArray>>>()
         val subj = HashMap<String, LinkedHashSet<String>>()
         val envS = IntArray(7) { Int.MAX_VALUE }
@@ -296,7 +306,7 @@ pre{white-space:pre-wrap;font-size:12px;background:#0d1117;padding:10px;border-r
     fun htmlChat(busyNow: Boolean = false): String {
         val sb = StringBuilder(head())
         val ch = loadChat()
-        if (ch.length() == 0) sb.append("<div class='empty'>задай вопрос про уроки — ИИ ответит по твоим расшифровкам. Для вопросов о свободном времени учителей выбери сверху чип «Учителя» (данные собираются кнопкой 👥).</div>")
+        if (ch.length() == 0) sb.append("<div class='empty'>задай вопрос про уроки — ИИ ответит по расшифровкам. Для вопросов о свободном времени учителей выбери чип «Учителя» (данные собираются кнопкой 👥, запускай её каждый учебный день, чтобы накопилась неделя).</div>")
         for (i in 0 until ch.length()) {
             val m = ch.getJSONObject(i)
             sb.append("<div class='msg ").append(if (m.optString("role") == "user") "user" else "ai").append("'>")
