@@ -16,7 +16,7 @@ class Recorder(val day: String, val idx: Int) {
     @Volatile var stop = false
     private val sr = 16000
     private val frame = 480             // 30 мс кадр
-    private val segMaxSec = 120         // 4 минуты — лучше контекст для Whisper
+    private val segMaxSec = 600         // 4 минуты — лучше контекст для Whisper
     private val silenceRms = 25.0      // ниже — тишина/гул, не пишем
     private val speechRmsOn = 70.0     // выше — началась речь
     private val speechRmsOff = 40.0    // ниже 1.5 с — конец фразы
@@ -57,10 +57,16 @@ class Recorder(val day: String, val idx: Int) {
             seg.clear()
         }
 
+        var hpIn = 0.0; var hpOut = 0.0
         while (!stop) {
             val n = ar.read(buf, 0, frame)
             if (n <= 0) continue
-            if (preGain != 1.0) for (i in 0 until n) buf[i] = (buf[i] * preGain).toInt().coerceIn(-32768, 32767).toShort()
+            for (i in 0 until n) {
+                var v = buf[i].toDouble() * preGain
+                val hp = 0.96 * (hpOut + v - hpIn); hpIn = v; hpOut = hp
+                v = 32767.0 * Math.tanh(hp / 32767.0)
+                buf[i] = v.toInt().coerceIn(-32768, 32767).toShort()
+            }
             var sum = 0.0
             for (i in 0 until n) { val v = buf[i].toDouble(); sum += v * v }
             val rms = sqrt(sum / n)
@@ -114,7 +120,10 @@ class Recorder(val day: String, val idx: Int) {
             le(sr); le(sr * 2); r.write(2); r.write(0); r.write(16); r.write(0)
             r.writeBytes("data"); le(dataLen)
             val bb = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
-            for (a in seg) for (v in a) { bb.clear(); bb.putShort(v); r.write(bb.array()) }
+            var peak = 0
+            for (a in seg) for (v in a) { val av = if (v < 0) -v.toInt() else v.toInt(); if (av > peak) peak = av }
+            val norm = if (peak > 0) minOf(6.0, 29000.0 / peak) else 1.0
+            for (a in seg) for (v in a) { bb.clear(); bb.putShort((v * norm).toInt().coerceIn(-32768, 32767).toShort()); r.write(bb.array()) }
         }
     }
 }
