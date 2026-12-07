@@ -7,7 +7,7 @@ import android.webkit.WebViewClient
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Fetcher(private val wv: WebView, private val cb: (JSONArray?, String) -> Unit) {
+class Fetcher(private val wv: WebView, private val cb: (JSONArray?, String) -> Unit, private val target: String = Store.cls) {
     private val h = Handler(Looper.getMainLooper())
     private var tries = 0; private var reloads = 0; private var finished = false
 
@@ -31,7 +31,7 @@ class Fetcher(private val wv: WebView, private val cb: (JSONArray?, String) -> U
             return
         }
         try {
-            wv.evaluateJavascript(JS.replace("__CLS__", JSONObject.quote(Store.cls))) { v ->
+            wv.evaluateJavascript(JS.replace("__CLS__", JSONObject.quote(target))) { v ->
                 if (finished) return@evaluateJavascript
                 val s = try { if (v == null || v == "null") "" else JSONArray("[$v]").getString(0) } catch (e: Exception) { "" }
                 val o = try { JSONObject(s) } catch (e: Exception) { null }
@@ -90,12 +90,12 @@ for(var i=0;i+1<tEls.length;i++){
  for(var k=0;k<4&&row;k++){if((row.innerText||"").length>t1.length+t2.length+10)break;row=row.parentElement;}
  if(!row)continue;
  var lines=(row.innerText||txt(row)).split("\n").map(function(s){return s.trim();}).filter(function(s){return s;});
- var num=0,subj="";
+ var num=0,subj="",teacher="";
  for(var j=0;j<lines.length;j++){
   var L=lines[j];
   if(/^\d{1,2}[:.]\d{2}$/.test(L))continue;
   if(/^\d{1,2}$/.test(L)){if(!num)num=parseInt(L,10);continue;}
-  if(/[А-ЯЁ]\.[А-ЯЁ]\./.test(L)||/группа/i.test(L))continue;
+  if(/[А-ЯЁ]\.[А-ЯЁ]\./.test(L)){if(!teacher)teacher=L;continue;}if(/группа/i.test(L))continue;
   subj=L;break;
  }
  if(!subj)continue;
@@ -109,7 +109,7 @@ for(var i=0;i+1<tEls.length;i++){
    if(txt(e).indexOf(subj)>=0){cancelled=true;break;}
   }
  }
- lessons.push({n:num||(lessons.length+1),start:t1,end:t2,subject:subj,cancelled:cancelled});
+ lessons.push({n:num||(lessons.length+1),start:t1,end:t2,subject:subj,teacher:teacher,cancelled:cancelled});
 }
 lessons.sort(function(x,y){return x.start<y.start?-1:1;});
 if(!lessons.length)return JSON.stringify({s:"wait"});
