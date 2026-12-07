@@ -21,13 +21,32 @@ jobs:
         run: |
           if [ ! -f app/keystore.jks ]; then
             keytool -genkeypair -v -keystore app/keystore.jks -alias debug -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=LessonScribe"
-            git config user.name "ci-bot"
-            git config user.email "ci@local"
-            git add app/keystore.jks
-            git commit -m "ci: stable signing keystore"
+            git config user.name "ci-bot"; git config user.email "ci@local"
+            git add app/keystore.jks; git commit -m "ci: stable signing keystore"
             git remote set-url origin https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git
             git push origin HEAD:main
           fi
+      - name: DeepFilterNet native (optional)
+        continue-on-error: true
+        run: |
+          set -x
+          sdkmanager "ndk;26.1.10909125" || true
+          export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125
+          export ANDROID_NDK_ROOT=$ANDROID_NDK_HOME
+          rustup default stable || true
+          rustup target add aarch64-linux-android armv7-linux-androideabi || true
+          cargo install cargo-ndk --locked || true
+          git clone --depth 1 https://github.com/Rikorose/DeepFilterNet /tmp/dfn || true
+          cd /tmp/dfn || exit 0
+          cargo ndk -t arm64-v8a -t armeabi-v7a build --release -p deep-filter || cargo ndk -t arm64-v8a build --release --bin deep-filter || true
+          W=$GITHUB_WORKSPACE
+          mkdir -p $W/app/src/main/jniLibs/arm64-v8a $W/app/src/main/jniLibs/armeabi-v7a
+          cp /tmp/dfn/target/aarch64-linux-android/release/deep-filter $W/app/src/main/jniLibs/arm64-v8a/libdfnet.so || true
+          cp /tmp/dfn/target/armv7-linux-androideabi/release/deep-filter $W/app/src/main/jniLibs/armeabi-v7a/libdfnet.so || true
+          mkdir -p $W/app/src/main/assets/dfmodel
+          curl -sL -o /tmp/dfm.zip https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/DeepFilterNet3.zip || true
+          unzip -o /tmp/dfm.zip -d $W/app/src/main/assets/dfmodel || true
+          ls -la $W/app/src/main/jniLibs/arm64-v8a || true
       - name: Build
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Release APK
