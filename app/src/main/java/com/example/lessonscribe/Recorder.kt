@@ -14,8 +14,8 @@ import kotlin.math.sqrt
 
 class Recorder(val day: String, val idx: Int) {
     @Volatile var stop = false
-    private val sr = 16000
-    private val frame = 480             // 30 мс кадр
+    private val sr = 48000
+    private val frame = 1440             // 30 мс кадр
     private val segMaxSec = 300         // 4 минуты — лучше контекст для Whisper
     private val silenceRms = 25.0      // ниже — тишина/гул, не пишем
     private val speechRmsOn = 70.0     // выше — началась речь
