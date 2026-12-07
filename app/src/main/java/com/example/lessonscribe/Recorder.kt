@@ -16,11 +16,11 @@ class Recorder(val day: String, val idx: Int) {
     @Volatile var stop = false
     private val sr = 16000
     private val frame = 480             // 30 мс кадр
-    private val segMaxSec = 600         // 4 минуты — лучше контекст для Whisper
+    private val segMaxSec = 300         // 4 минуты — лучше контекст для Whisper
     private val silenceRms = 25.0      // ниже — тишина/гул, не пишем
     private val speechRmsOn = 70.0     // выше — началась речь
     private val speechRmsOff = 40.0    // ниже 1.5 с — конец фразы
-    private val preGain = 2.0
+    private val preGain = 3.0
     private val preMillis = 240         // предбуфер, чтобы не тершать начало фразы
 
     fun run() {
@@ -122,7 +122,7 @@ class Recorder(val day: String, val idx: Int) {
             val bb = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
             var peak = 0
             for (a in seg) for (v in a) { val av = if (v < 0) -v.toInt() else v.toInt(); if (av > peak) peak = av }
-            val norm = if (peak > 0) minOf(6.0, 29000.0 / peak) else 1.0
+            val norm = if (peak > 0) minOf(8.0, 30000.0 / peak) else 1.0
             for (a in seg) for (v in a) { bb.clear(); bb.putShort((v * norm).toInt().coerceIn(-32768, 32767).toShort()); r.write(bb.array()) }
         }
     }
