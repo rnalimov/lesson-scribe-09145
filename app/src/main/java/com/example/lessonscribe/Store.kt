@@ -151,6 +151,26 @@ object Store {
         return res
     }
 
+    // ---------- фрагменты ----------
+    private fun fragsFile() = File(app.filesDir, "frags.json")
+    fun frags(): JSONArray = try { JSONArray(fragsFile().readText()) } catch (e: Exception) { JSONArray() }
+    @Synchronized fun addFrag(o: JSONObject) {
+        val a = frags(); val id = o.optString("id")
+        for (i in 0 until a.length()) if (a.getJSONObject(i).optString("id") == id) return
+        a.put(o); fragsFile().writeText(a.toString())
+    }
+    @Synchronized fun updateFrag(id: String, vararg kv: Any) {
+        val a = frags()
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            if (o.optString("id") == id) {
+                var k = 0
+                while (k + 1 < kv.size) { o.put(kv[k].toString(), kv[k + 1]); k += 2 }
+                fragsFile().writeText(a.toString()); return
+            }
+        }
+    }
+
     // ---------- учителя ----------
     private fun tFile(n: String) = File(dir("teachers"), n)
     fun teachersWeek(): JSONObject? = try { JSONObject(tFile("week.json").readText()) } catch (e: Exception) { null }
