@@ -64,7 +64,7 @@ class MainActivity : Activity() {
             "🔑" to { settingsDialog() },
             "🔋" to { battery() }
         ))
-        root.addView(mkRow(
+        if (Store.debug) root.addView(mkRow(
             "⏺ 40м" to { RecordService.start(this, "FORCE_START", 40) },
             "⏹ force" to { RecordService.start(this, "FORCE_STOP") }
         ))
@@ -201,7 +201,8 @@ class MainActivity : Activity() {
         val eu = EditText(this).apply { hint = "MAX web URL"; setText(Store.maxUrl) }
         val eq = EditText(this).apply { hint = "Название чата MAX (пусто = по классу)"; setText(Store.maxQuery) }
         val es = EditText(this).apply { hint = "Ссылка расписания (nikasoft .html)"; setText(Store.URL) }
-        lay.addView(ek); lay.addView(ec); lay.addView(em); lay.addView(ep); lay.addView(eu); lay.addView(eq); lay.addView(es)
+        val cb = android.widget.CheckBox(this).apply { text = "Debug-режим (force-кнопки)"; isChecked = Store.debug }
+        lay.addView(ek); lay.addView(ec); lay.addView(em); lay.addView(ep); lay.addView(eu); lay.addView(eq); lay.addView(es); lay.addView(cb)
         scroll.addView(lay)
         AlertDialog.Builder(this).setTitle("Настройки").setView(scroll)
             .setPositiveButton("OK") { _, _ ->
@@ -212,6 +213,7 @@ class MainActivity : Activity() {
                 Store.maxUrl = eu.text.toString().trim().ifEmpty { "https://web.max.ru" }
                 Store.maxQuery = eq.text.toString().trim()
                 Store.URL = es.text.toString().trim().ifEmpty { "https://raspisanie.nikasoft.ru/63506790.html" }
+                Store.debug = cb.isChecked
             }.setNegativeButton("Отмена", null).show()
     }
 
