@@ -198,7 +198,8 @@ class MainActivity : Activity() {
         val ep = EditText(this).apply { hint = "Агентов для 👥 (1-12)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText(Store.agentPool.toString()) }
         val eu = EditText(this).apply { hint = "MAX web URL"; setText(Store.maxUrl) }
         val eq = EditText(this).apply { hint = "Название чата MAX (пусто = по классу)"; setText(Store.maxQuery) }
-        lay.addView(ek); lay.addView(ec); lay.addView(em); lay.addView(ep); lay.addView(eu); lay.addView(eq)
+        val es = EditText(this).apply { hint = "Ссылка расписания (nikasoft .html)"; setText(Store.URL) }
+        lay.addView(ek); lay.addView(ec); lay.addView(em); lay.addView(ep); lay.addView(eu); lay.addView(eq); lay.addView(es)
         scroll.addView(lay)
         AlertDialog.Builder(this).setTitle("Настройки").setView(scroll)
             .setPositiveButton("OK") { _, _ ->
@@ -208,6 +209,7 @@ class MainActivity : Activity() {
                 Store.agentPool = ep.text.toString().trim().toIntOrNull() ?: 8
                 Store.maxUrl = eu.text.toString().trim().ifEmpty { "https://web.max.ru" }
                 Store.maxQuery = eq.text.toString().trim()
+                Store.URL = es.text.toString().trim().ifEmpty { "https://raspisanie.nikasoft.ru/63506790.html" }
             }.setNegativeButton("Отмена", null).show()
     }
 
