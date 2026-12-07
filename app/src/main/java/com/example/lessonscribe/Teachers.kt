@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -12,99 +13,124 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
+import java.util.Calendar
 
 class TeachersActivity : Activity() {
     private val h = Handler(Looper.getMainLooper())
-    private lateinit var wv: WebView
     private lateinit var tv: TextView
+    private lateinit var pool: LinearLayout
     private val js by lazy { JSONObject(assets.open("teachers_js.json").bufferedReader().use { it.readText() }) }
-    private var polls = 0
-    private var nulls = 0
+    private val codes = LinkedHashSet<String>()
+    private val queue = ArrayDeque<String>()
+    private val results = JSONObject()
+    private var listWv: WebView? = null
+    private var agents = 0
+    private var idle = 0
+    private var started = false
     private var finished = false
     private var stopped = false
-    private val results = JSONObject()
-    private val MAX = 2500
+    private var polls = 0
+    private var lastNew = 0
+    private val todayWd: Int get() = (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         Store.init(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0d1117")) }
-        tv = TextView(this).apply { textSize = 12f; setTextColor(Color.parseColor("#e6edf3")); setPadding(20, 14, 20, 6); text = "старт (по ссылкам, без кликов)…" }
+        tv = TextView(this).apply { textSize = 12f; setTextColor(Color.parseColor("#e6edf3")); setPadding(20, 14, 20, 6); text = "собираю список классов…" }
         root.addView(tv)
-        wv = WebView(this)
-        wv.settings.javaScriptEnabled = true
-        wv.settings.domStorageEnabled = true
-        wv.setBackgroundColor(Color.parseColor("#0d1117"))
-        root.addView(wv, LinearLayout.LayoutParams(-1, 0, 1f))
-        val stop = Button(this).apply { text = "Стоп / сохранить"; setOnClickListener { peekAndFinish() } }
+        pool = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.INVISIBLE }
+        root.addView(pool, LinearLayout.LayoutParams(-1, 1))
+        val stop = Button(this).apply { text = "Стоп / сохранить"; setOnClickListener { finish() } }
         root.addView(stop)
         setContentView(root)
-        wv.webViewClient = object : WebViewClient() {}
+        val wv = WebView(this)
+        wv.settings.javaScriptEnabled = true
+        wv.settings.domStorageEnabled = true
+        pool.addView(wv, LinearLayout.LayoutParams(-1, -1))
+        listWv = wv
+        wv.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) { h.postDelayed(listPoll, 1500) }
+        }
         wv.loadUrl(Store.URL)
-        h.postDelayed(poll, 2500)
+        h.postDelayed(listPoll, 2500)
     }
 
-    override fun onDestroy() { stopped = true; try { wv.destroy() } catch (e: Exception) {}; super.onDestroy() }
+    override fun onDestroy() { stopped = true; super.onDestroy() }
 
-    private val poll = object : Runnable {
+    private val listPoll = object : Runnable {
         override fun run() {
-            if (stopped || finished) return
+            if (stopped || finished || started) return
             polls++
-            if (polls > MAX) { peekAndFinish(); return }
-            try {
-                wv.evaluateJavascript(js.getString("step")) { v ->
-                    val o = try { JSONObject(unwrap(v)) } catch (e: Exception) { null }
-                    if (o == null) {
-                        nulls++
-                        if (nulls > 10) { nulls = 0; try { wv.loadUrl(Store.URL) } catch (e: Exception) {} }
-                        h.postDelayed(this, 1200); return@evaluateJavascript
-                    }
-                    nulls = 0
-                    val s = o.optString("s"); val m = o.optString("m"); val dbg = o.optString("dbg")
-                    tv.text = "poll $polls · $s${if (m.isNotEmpty()) "[$m]" else ""} · $dbg · сохранено:${results.length()}"
-                    if (s == "done") {
-                        mergeOut(o.optJSONObject("out") ?: JSONObject())
-                        finished = true; stopped = true
-                        tv.text = "Сохранено учителей: ${results.length()} за сегодня. Запускай 👥 каждый учебный день."
-                    } else h.postDelayed(this, 1000)
-                }
-            } catch (e: Exception) {
-                nulls++
-                if (nulls > 10) { nulls = 0; try { wv.loadUrl(Store.URL) } catch (e: Exception) {} }
-                h.postDelayed(this, 1500)
+            if (polls > 200) { startPool(); return }
+            val wv = listWv ?: return
+            wv.evaluateJavascript(js.getString("list")) { v ->
+                val o = try { JSONObject(unwrap(v)) } catch (e: Exception) { null }
+                if (o == null) { h.postDelayed(this, 1200); return@evaluateJavascript }
+                if (o.optString("stage") == "click") { h.postDelayed(this, 1200); return@evaluateJavascript }
+                val arr = o.optJSONArray("codes") ?: JSONArray()
+                var added = 0
+                for (i in 0 until arr.length()) { val c = arr.optString(i); if (c.isNotEmpty() && codes.add(c)) added++ }
+                if (added > 0) lastNew = polls
+                tv.text = "классов найдено: ${codes.size} · скролл…"
+                if (o.optBoolean("atEnd") && polls - lastNew > 3) startPool() else h.postDelayed(this, 700)
             }
         }
     }
 
-    private fun mergeOut(out: JSONObject) {
-        try { Store.mergeTeachersDay(out) } catch (e: Exception) {}
-        val ks = out.keys(); while (ks.hasNext()) { val k = ks.next(); results.put(k, out.get(k)) }
+    private fun startPool() {
+        if (started) return
+        started = true
+        queue.addAll(codes)
+        tv.text = "классов: ${codes.size} · парсю расписания пулом…"
+        val n = Store.agentPool
+        for (i in 0 until n) {
+            val wv = WebView(this)
+            wv.settings.javaScriptEnabled = true
+            wv.settings.domStorageEnabled = true
+            pool.addView(wv, LinearLayout.LayoutParams(-1, 0, 1f))
+            agents++
+            assign(wv)
+        }
+        if (queue.isEmpty()) finish()
     }
 
-    private fun peekAndFinish() {
+    private fun assign(wv: WebView) {
+        if (stopped || finished) return
+        if (queue.isEmpty()) {
+            idle++
+            tv.text = "готово классов: ${codes.size - queue.size} · учителей: ${results.length()}"
+            if (idle >= agents) finish()
+            return
+        }
+        val code = queue.removeFirst()
+        Fetcher(wv, { lessons, _ ->
+            onLessons(code, lessons)
+            assign(wv)
+        }, code).start()
+    }
+
+    private fun onLessons(code: String, lessons: JSONArray?) {
+        if (lessons == null) return
+        val wd = todayWd.toString()
+        for (i in 0 until lessons.length()) {
+            val o = lessons.optJSONObject(i) ?: continue
+            if (o.optBoolean("cancelled")) continue
+            val t = o.optString("teacher").trim()
+            if (t.isEmpty()) continue
+            val byT = results.optJSONObject(t) ?: JSONObject().also { results.put(t, it) }
+            val arr = byT.optJSONArray(wd) ?: JSONArray().also { byT.put(wd, it) }
+            arr.put(JSONObject().put("start", o.optString("start")).put("end", o.optString("end"))
+                .put("subject", o.optString("subject")).put("klass", code))
+        }
+        tv.text = "очередь классов: ${queue.size} · учителей: ${results.length()}"
+    }
+
+    private fun finish() {
         if (finished) return
         finished = true; stopped = true
-        try {
-            wv.evaluateJavascript(js.getString("peek")) { pv ->
-                val po = try { JSONObject(unwrap(pv)) } catch (e: Exception) { null }
-                mergeOut(po?.optJSONObject("out") ?: JSONObject())
-                if (results.length() > 0) tv.text = "Сохранено (частично): ${results.length()} учителей за сегодня."
-                else diagnose()
-            }
-        } catch (e: Exception) { diagnose() }
-    }
-
-    private fun diagnose() {
-        try {
-            wv.evaluateJavascript(js.getString("diagnose")) { dv ->
-                val d = try { JSONObject(unwrap(dv)) } catch (e: Exception) { JSONObject() }
-                val txt = "URL=" + d.optString("url") + " head=" + d.optString("head") + " anchors=" + d.optInt("anchors") + "\n" +
-                    (d.optJSONArray("leaves")?.let { (0 until it.length()).joinToString(" | ") { i -> it.optString(i) } } ?: "")
-                try { File(Store.dir("teachers"), "diag.txt").writeText(txt) } catch (e: Exception) {}
-                tv.text = "ПУСТО. ДИАГНОСТИКА:\n$txt"
-            }
-        } catch (e: Exception) { tv.text = "ПУСТО" }
+        try { Store.mergeTeachersDay(results) } catch (e: Exception) {}
+        runOnUiThread { tv.text = "Сохранено учителей: ${results.length()} за сегодня (из ${codes.size} классов). Запускай 👥 каждый день." }
     }
 
     companion object {
