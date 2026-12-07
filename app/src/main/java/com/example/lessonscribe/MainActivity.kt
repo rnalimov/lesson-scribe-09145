@@ -48,9 +48,18 @@ class MainActivity : Activity() {
     private fun bg(color: String, radius: Float): GradientDrawable =
         GradientDrawable().apply { setColor(Color.parseColor(color)); cornerRadius = radius }
 
+    private val ICONS = mapOf(
+        "▶" to R.drawable.ic_play, "⏹" to R.drawable.ic_stop, "🗓" to R.drawable.ic_calendar,
+        "👥" to R.drawable.ic_people, "💬" to R.drawable.ic_chat, "🧹" to R.drawable.ic_delete,
+        "🔑" to R.drawable.ic_key, "🔋" to R.drawable.ic_battery, "⏺40" to R.drawable.ic_record,
+        "⏹F" to R.drawable.ic_stop, "➤" to R.drawable.ic_send)
+
     private fun chip(t: String, f: () -> Unit): Button = Button(this).apply {
-        text = t; textSize = 13f; setTextColor(Color.parseColor("#e6edf3"))
-        background = bg("#1a2130", 26f); setPadding(30, 12, 30, 12)
+        val r = ICONS[t]
+        if (r != null) setCompoundDrawablesWithIntrinsicBounds(r, 0, 0, 0)
+        text = ""; textSize = 13f; setTextColor(Color.parseColor("#e6edf3"))
+        contentDescription = t
+        background = bg("#1a2130", 26f); setPadding(26, 14, 26, 14)
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
         setOnClickListener { f() }
     }
@@ -118,8 +127,12 @@ class MainActivity : Activity() {
         showTab(0)
     }
 
+    private val TABICONS = mapOf(0 to R.drawable.ic_calendar, 1 to R.drawable.ic_list,
+        2 to R.drawable.ic_mic, 3 to R.drawable.ic_chat)
+
     private fun mkTab(icon: String, label: String, i: Int): Button = Button(this).apply {
-        text = "$icon\n$label"; textSize = 11f; setOnClickListener { showTab(i) }
+        setCompoundDrawablesWithIntrinsicBounds(0, TABICONS[i] ?: 0, 0, 0)
+        text = label; textSize = 11f; setOnClickListener { showTab(i) }
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0; setPadding(4, 12, 4, 12)
     }
 
@@ -131,6 +144,7 @@ class MainActivity : Activity() {
         for (j in tabBtns.indices) {
             tabBtns[j].background = bg(if (j == i) "#1f6feb" else "#00000000", 18f)
             tabBtns[j].setTextColor(Color.parseColor(if (j == i) "#ffffff" else "#8b949e"))
+            tabBtns[j].compoundDrawableTintList = android.content.res.ColorStateList.valueOf(Color.parseColor(if (j == i) "#ffffff" else "#8b949e"))
         }
         web.visibility = if (i == 2) View.GONE else View.VISIBLE
         recScroll.visibility = if (i == 2) View.VISIBLE else View.GONE
