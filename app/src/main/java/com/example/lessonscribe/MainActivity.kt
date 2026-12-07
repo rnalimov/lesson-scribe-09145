@@ -5,6 +5,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.*
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,22 +16,43 @@ import android.webkit.WebView
 import android.widget.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var web: WebView
+    private lateinit var recScroll: ScrollView
+    private lateinit var recList: LinearLayout
     private lateinit var statusTv: TextView
-    private lateinit var chatRow: LinearLayout
     private lateinit var ctxSpinner: Spinner
+    private lateinit var chatRow: LinearLayout
     private lateinit var editQ: EditText
     private lateinit var sendBtn: Button
     private lateinit var tabBtns: List<Button>
     private var tab = 0
     private var busy = false
+    private var player: MediaPlayer? = null
+    private var playingId: String? = null
 
     private val recv = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
-            runOnUiThread { statusTv.text = RecordService.status; if (tab != 2) showTab(tab) }
+            runOnUiThread {
+                statusTv.text = RecordService.status
+                if (tab == 2) { if (player == null) buildRecords() } else showTab(tab)
+            }
         }
+    }
+
+    private fun bg(color: String, radius: Float): GradientDrawable =
+        GradientDrawable().apply { setColor(Color.parseColor(color)); cornerRadius = radius }
+
+    private fun chip(t: String, f: () -> Unit): Button = Button(this).apply {
+        text = t; textSize = 13f; setTextColor(Color.parseColor("#e6edf3"))
+        background = bg("#1a2130", 26f); setPadding(30, 12, 30, 12)
+        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+        setOnClickListener { f() }
     }
 
     override fun onCreate(b: Bundle?) {
@@ -39,87 +62,148 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
         requestPermissions(perms.toTypedArray(), 1)
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0d1117")) }
-        statusTv = TextView(this).apply { textSize = 12f; setTextColor(Color.parseColor("#8b949e")); setPadding(20, 14, 20, 4) }
-        root.addView(statusTv)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0b0e14")) }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 26, 28, 6) }
+        header.addView(TextView(this).apply { text = "Сводки уроков"; textSize = 22f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD) })
+        statusTv = TextView(this).apply { textSize = 12f; setTextColor(Color.parseColor("#8b949e")); setPadding(0, 6, 0, 0) }
+        header.addView(statusTv)
+        root.addView(header)
 
-        fun ib(t: String, f: () -> Unit) = Button(this).apply {
-            text = t; textSize = 13f; setOnClickListener { f() }
-            setBackgroundColor(Color.parseColor("#21262d")); setTextColor(Color.parseColor("#e6edf3"))
+        val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(20, 6, 20, 10) }
+        fun addChip(t: String, f: () -> Unit) { val c = chip(t, f); actions.addView(c, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, 10, 0) }) }
+        addChip("▶") { RecordService.start(this, "BOOT") }
+        addChip("⏹") { RecordService.start(this, "STOP") }
+        addChip("🗓") { startActivity(Intent(this, ScheduleActivity::class.java)) }
+        addChip("👥") { startActivity(Intent(this, TeachersActivity::class.java)) }
+        addChip("💬") { startActivity(Intent(this, MaxActivity::class.java)) }
+        addChip("🧹") { Store.clearChat(); if (tab == 3) { load(Store.htmlChat(busy)); scrollChat() } }
+        addChip("🔑") { settingsDialog() }
+        addChip("🔋") { battery() }
+        if (Store.debug) {
+            addChip("⏺40") { RecordService.start(this, "FORCE_START", 40) }
+            addChip("⏹F") { RecordService.start(this, "FORCE_STOP") }
         }
-        fun mkRow(vararg items: Pair<String, () -> Unit>): LinearLayout {
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 0, 8, 2) }
-            for ((t, f) in items) r.addView(ib(t, f), LinearLayout.LayoutParams(0, -2, 1f))
-            return r
-        }
-        root.addView(mkRow(
-            "▶" to { RecordService.start(this, "BOOT") },
-            "⏹" to { RecordService.start(this, "STOP") },
-            "🗓" to { startActivity(Intent(this, ScheduleActivity::class.java)) },
-            "👥" to { startActivity(Intent(this, TeachersActivity::class.java)) }
-        ))
-        root.addView(mkRow(
-            "💬" to { startActivity(Intent(this, MaxActivity::class.java)) },
-            "🧹" to { Store.clearChat(); if (tab == 2) { load(Store.htmlChat(busy)); scrollChat() } },
-            "🔑" to { settingsDialog() },
-            "🔋" to { battery() }
-        ))
-        if (Store.debug) root.addView(mkRow(
-            "⏺ 40м" to { RecordService.start(this, "FORCE_START", 40) },
-            "⏹ force" to { RecordService.start(this, "FORCE_STOP") }
-        ))
+        hs.addView(actions)
+        root.addView(hs)
 
-        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 4, 12, 4) }
-        tabBtns = listOf(
-            Button(this).apply { text = "Сегодня"; setOnClickListener { showTab(0) } },
-            Button(this).apply { text = "Дни"; setOnClickListener { showTab(1) } },
-            Button(this).apply { text = "Чат"; setOnClickListener { showTab(2) } })
-        for (b2 in tabBtns) { b2.textSize = 13f; tabs.addView(b2, LinearLayout.LayoutParams(0, -2, 1f)) }
-        root.addView(tabs)
+        val content = FrameLayout(this)
+        web = WebView(this); web.setBackgroundColor(Color.parseColor("#0b0e14"))
+        content.addView(web, FrameLayout.LayoutParams(-1, -1))
+        recScroll = ScrollView(this)
+        recList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 24) }
+        recScroll.addView(recList, ScrollView.LayoutParams(-1, -2))
+        recScroll.visibility = View.GONE
+        content.addView(recScroll, FrameLayout.LayoutParams(-1, -1))
+        root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        ctxSpinner = Spinner(this)
-        root.addView(ctxSpinner, LinearLayout.LayoutParams(-1, -2).apply { setMargins(16, 0, 16, 4) })
-
-        web = WebView(this)
-        web.setBackgroundColor(Color.parseColor("#0d1117"))
-        root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        chatRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 6, 12, 10) }
-        editQ = EditText(this).apply { hint = "Спроси про уроки…"; setTextColor(Color.parseColor("#e6edf3")); setHintTextColor(Color.parseColor("#8b949e")) }
-        sendBtn = Button(this).apply { text = "➤"; setOnClickListener { send() } }
-        chatRow.addView(editQ, LinearLayout.LayoutParams(0, -2, 1f))
+        ctxSpinner = Spinner(this); ctxSpinner.visibility = View.GONE
+        root.addView(ctxSpinner, LinearLayout.LayoutParams(-1, -2).apply { setMargins(24, 0, 24, 4) })
+        chatRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(20, 6, 20, 10); visibility = View.GONE }
+        editQ = EditText(this).apply { hint = "Спроси про уроки…"; setTextColor(Color.parseColor("#e6edf3")); setHintTextColor(Color.parseColor("#8b949e")); background = bg("#151a23", 24f); setPadding(28, 16, 28, 16) }
+        sendBtn = chip("➤") { send() }
+        chatRow.addView(editQ, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, 10, 0) })
         chatRow.addView(sendBtn)
         root.addView(chatRow)
 
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#10141c")); setPadding(8, 8, 8, 12) }
+        tabBtns = listOf(
+            mkTab("📅", "Сегодня", 0), mkTab("🗂", "Дни", 1), mkTab("🎧", "Записи", 2), mkTab("💬", "Чат", 3))
+        for (t in tabBtns) bar.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(bar)
+
         setContentView(root)
         val f = IntentFilter(RecordService.UPD)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(recv, f, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(recv, f)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(recv, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(recv, f)
         showTab(0)
     }
 
+    private fun mkTab(icon: String, label: String, i: Int): Button = Button(this).apply {
+        text = "$icon\n$label"; textSize = 11f; setOnClickListener { showTab(i) }
+        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0; setPadding(4, 12, 4, 12)
+    }
+
     override fun onResume() { super.onResume(); statusTv.text = RecordService.status; showTab(tab) }
-    override fun onDestroy() { unregisterReceiver(recv); super.onDestroy() }
+    override fun onDestroy() { unregisterReceiver(recv); stopPlay(); super.onDestroy() }
 
     private fun showTab(i: Int) {
         tab = i
         for (j in tabBtns.indices) {
-            tabBtns[j].setBackgroundColor(Color.parseColor(if (j == i) "#1f6feb" else "#21262d"))
+            tabBtns[j].background = bg(if (j == i) "#1f6feb" else "#00000000", 18f)
             tabBtns[j].setTextColor(Color.parseColor(if (j == i) "#ffffff" else "#8b949e"))
         }
-        val chat = i == 2
-        ctxSpinner.visibility = if (chat) View.VISIBLE else View.GONE
-        chatRow.visibility = if (chat) View.VISIBLE else View.GONE
-        if (chat) {
-            val opts = mutableListOf("Все дни", "Учителя", "MAX"); opts.addAll(Store.days())
-            ctxSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
-            load(Store.htmlChat(busy)); scrollChat()
-        } else load(if (i == 0) Store.htmlToday() else Store.htmlDays())
+        web.visibility = if (i == 2) View.GONE else View.VISIBLE
+        recScroll.visibility = if (i == 2) View.VISIBLE else View.GONE
+        ctxSpinner.visibility = if (i == 3) View.VISIBLE else View.GONE
+        chatRow.visibility = if (i == 3) View.VISIBLE else View.GONE
+        when (i) {
+            0 -> load(Store.htmlToday())
+            1 -> load(Store.htmlDays())
+            2 -> buildRecords()
+            3 -> {
+                val opts = mutableListOf("Все дни", "Учителя", "MAX"); opts.addAll(Store.days())
+                ctxSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
+                load(Store.htmlChat(busy)); scrollChat()
+            }
+        }
     }
 
     private fun load(html: String) { web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null) }
     private fun scrollChat() { web.postDelayed({ web.scrollTo(0, 999999) }, 600) }
 
+    // ---------- вкладка Записи ----------
+    private fun buildRecords() {
+        recList.removeAllViews()
+        val fr = Store.frags()
+        val list = (0 until fr.length()).map { fr.getJSONObject(it) }.sortedByDescending { it.optLong("start") }
+        if (list.isEmpty()) {
+            recList.addView(TextView(this).apply { text = "Пока нет фрагментов. Они появятся во время записи урока."; setTextColor(Color.parseColor("#8b949e")); textSize = 14f })
+            return
+        }
+        for (o in list) recList.addView(recCard(o), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) })
+    }
+
+    private fun recCard(o: JSONObject): LinearLayout {
+        val id = o.optString("id"); val st = o.optString("status"); val pct = o.optInt("pct")
+        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = bg("#151a23", 20f); setPadding(26, 20, 26, 20) }
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val tm = SimpleDateFormat("HH:mm", Locale.US).format(Date(o.optLong("start")))
+        row1.addView(TextView(this).apply { text = "$tm · урок ${o.optInt("idx")}"; textSize = 16f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+        val stColor = when (st) { "готово" -> "#3fb950"; "расшифровка" -> "#388bfd"; "шумоподавление" -> "#e0a63a"; else -> "#8b949e" }
+        row1.addView(TextView(this).apply { text = st; textSize = 11f; setTextColor(Color.parseColor(stColor)); background = bg("#21262d", 14f); setPadding(16, 6, 16, 6) })
+        card.addView(row1)
+        card.addView(TextView(this).apply { text = "${o.optInt("dur")}с · ${o.optString("day")} · шумодав ${pct}%"; textSize = 12f; setTextColor(Color.parseColor("#8b949e")); setPadding(0, 8, 0, 0) })
+        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 12, 0, 0) }
+        val playBtn = chip(if (playingId == id) "⏸" else "▶") {}
+        playBtn.setOnClickListener { togglePlay(id, File(Store.dir("frag"), o.optString("file")), playBtn) }
+        val txtView = TextView(this).apply { text = o.optString("text").ifEmpty { "(расшифровки ещё нет)" }; textSize = 13f; setTextColor(Color.parseColor("#c9d1d9")); background = bg("#0b0e14", 14f); setPadding(20, 16, 20, 16); visibility = View.GONE }
+        val txtBtn = chip("📄 текст") { txtView.visibility = if (txtView.visibility == View.GONE) View.VISIBLE else View.GONE }
+        row3.addView(playBtn, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, 10, 0) })
+        row3.addView(txtBtn)
+        card.addView(row3)
+        card.addView(txtView, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 12, 0, 0) })
+        return card
+    }
+
+    private fun togglePlay(id: String, file: File, btn: Button) {
+        if (playingId == id) { stopPlay(); btn.text = "▶"; return }
+        stopPlay()
+        if (!file.exists()) { btn.text = "▶"; return }
+        try {
+            player = MediaPlayer().apply {
+                setDataSource(file.absolutePath); prepare(); start()
+                setOnCompletionListener { stopPlay(); btn.text = "▶" }
+            }
+            playingId = id; btn.text = "⏸"
+        } catch (e: Exception) { stopPlay(); btn.text = "▶" }
+    }
+
+    private fun stopPlay() {
+        try { player?.stop(); player?.release() } catch (_: Exception) {}
+        player = null; playingId = null
+    }
+
+    // ---------- чат ----------
     private fun send() {
         val msg = editQ.text.toString().trim()
         if (msg.isEmpty() || busy) return
@@ -131,8 +215,7 @@ class MainActivity : Activity() {
         Thread {
             var reply = ""
             try {
-                val system = "Ты — ассистент школьника 6и класса. Отвечай ТОЛЬКО на основе данных ниже. " +
-                    "Не повторяй одно и то же, будь краток, по-русски. Если информации нет — честно скажи.\n\nДАННЫЕ:\n" + buildContext(day)
+                val system = "Ты — ассистент школьника. Отвечай ТОЛЬКО на основе данных ниже. Не повторяй одно и то же, будь краток, по-русски. Если информации нет — честно скажи.\n\nДАННЫЕ:\n" + buildContext(day)
                 reply = Groq.chatWithContext(system, Store.loadChat())
                 val clean = Store.sanitize(reply)
                 Store.appendChat("assistant", if (clean.isEmpty()) "Пустой ответ — попробуй ещё раз." else clean)
@@ -144,26 +227,12 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun scheduleText(day: String): String {
-        val p = Store.plan(day)
-        if (p == null) return "РАСПИСАНИЕ НА " + day + ": нет данных.\n"
-        val sb = StringBuilder("РАСПИСАНИЕ НА " + day + ":\n")
-        for (i in 0 until p.length()) {
-            val o = p.getJSONObject(i)
-            sb.append(o.optInt("n", i + 1)).append(". ").append(o.optString("subject"))
-              .append(" ").append(o.optString("start")).append("–").append(o.optString("end"))
-            if (o.optBoolean("cancelled")) sb.append(" [ОТМЕНЁН]")
-            sb.append("\n")
-        }
-        return sb.toString()
-    }
-
     private fun buildContext(day: String): String {
         if (day == "teachers") return Store.teacherContext().take(26000)
         if (day == "max") return Store.maxContext().take(26000)
         val sb = StringBuilder()
+        sb.append(scheduleText(if (day == "all") Store.today() else day))
         if (day == "all") {
-            sb.append(scheduleText(Store.today()))
             sb.append("ДЗ на сегодня:\n").append(Store.hwToday().toString()).append("\n\n")
             sb.append("Ближайшие события:\n").append(Store.eventsUpcoming().toString()).append("\n\n")
             for (d in Store.days().take(7)) {
@@ -176,7 +245,6 @@ class MainActivity : Activity() {
             }
         } else {
             val s = Store.sum(day)
-            sb.append(scheduleText(day))
             sb.append("День ").append(day).append("\n").append(s?.optString("digest") ?: "").append("\n")
             val ls = s?.optJSONObject("lessons")
             if (ls != null) for (k in ls.keys()) {
@@ -187,6 +255,19 @@ class MainActivity : Activity() {
             }
         }
         return sb.toString().take(26000)
+    }
+
+    private fun scheduleText(day: String): String {
+        val p = Store.plan(day) ?: return "РАСПИСАНИЕ НА $day: нет данных.\n"
+        val sb = StringBuilder("РАСПИСАНИЕ НА $day:\n")
+        for (i in 0 until p.length()) {
+            val o = p.getJSONObject(i)
+            sb.append(o.optInt("n", i + 1)).append(". ").append(o.optString("subject"))
+              .append(" ").append(o.optString("start")).append("–").append(o.optString("end"))
+            if (o.optBoolean("cancelled")) sb.append(" [ОТМЕНЁН]")
+            sb.append("\n")
+        }
+        return sb.toString()
     }
 
     private fun settingsDialog() {
