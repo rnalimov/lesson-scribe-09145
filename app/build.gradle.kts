@@ -1,4 +1,3 @@
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,6 +11,18 @@ android {
         targetSdk = 29
         versionCode = 1
         versionName = "1.0"
+    }
+    signingConfigs {
+        create("stable") {
+            storeFile = file("keystore.jks")
+            storePassword = "android"
+            keyAlias = "debug"
+            keyPassword = "android"
+        }
+    }
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("stable") }
+        getByName("release") { signingConfig = signingConfigs.getByName("stable") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
