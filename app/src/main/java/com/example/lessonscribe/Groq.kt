@@ -124,7 +124,7 @@ object Groq {
     private fun chatObj(msgs: JSONArray, json: Boolean): JSONObject {
         val o = JSONObject()
         o.put("model", Store.chatModel)
-        o.put("temperature", if (json) 0.45 else 0.7)
+        o.put("temperature", if (json) 0.45 else 1.0)
         o.put("top_p", 0.95)
         o.put("frequency_penalty", if (json) 0.2 else 0.3)
         o.put("presence_penalty", if (json) 0.0 else 0.2)
