@@ -290,23 +290,24 @@ object Store {
     private fun head(): String = """<!doctype html><html><head><meta charset='utf-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
 <style>
-body{margin:0;background:#0d1117;color:#e6edf3;font:15px/1.5 system-ui,sans-serif;padding:12px 14px}
-.card{background:#161b22;border:1px solid #21262d;border-radius:14px;padding:14px;margin-bottom:14px}
-.card h2{font-size:15px;margin:0 0 10px}
-.hw{border-left:3px solid #3fb950}.ev{border-left:3px solid #a371f7}
-.subj{font-weight:600;color:#58a6ff;margin:8px 0 4px}
-ul{margin:4px 0;padding-left:20px}li{margin:3px 0}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#0b0e14,#0d1117);color:#e6edf3;font:15px/1.55 -apple-system,'Segoe UI',Roboto,sans-serif;padding:14px}
+.card{background:#151a23;border:1px solid #232a36;border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.card h2{font-size:16px;margin:0 0 10px}
+.hw{border-left:4px solid #3fb950}.ev{border-left:4px solid #a371f7}
+.subj{font-weight:600;color:#58a6ff;margin:10px 0 4px}
+ul{margin:6px 0;padding-left:20px}li{margin:4px 0}
 .muted{color:#8b949e;font-size:13px}
-.badge{display:inline-block;background:#21262d;border-radius:8px;padding:1px 8px;font-size:12px;color:#8b949e;margin-left:6px}
-.date{display:inline-block;background:#a371f722;color:#a371f7;border-radius:8px;padding:1px 8px;font-size:12px;margin-right:8px}
-.tag{display:inline-block;background:#222a3a;border-radius:14px;padding:2px 10px;margin:3px 4px 0 0;font-size:12px}
-details{margin-top:8px}summary{color:#58a6ff;font-size:13px}
-pre{white-space:pre-wrap;font-size:12px;background:#0d1117;padding:10px;border-radius:8px;max-height:260px;overflow:auto}
-.empty{color:#8b949e;font-size:13px;padding:6px 0}
-.day{font-size:16px;font-weight:700;color:#58a6ff;margin:14px 0 8px}
-.msg{max-width:88%;border-radius:14px;padding:9px 12px;margin:8px 0;font-size:14px;white-space:pre-wrap}
-.msg.user{background:#1f6feb;color:#fff;margin-left:auto}
-.msg.ai{background:#21262d;color:#e6edf3}
+.badge{display:inline-block;background:#21262d;border-radius:10px;padding:2px 9px;font-size:12px;color:#8b949e;margin-left:6px}
+.date{display:inline-block;background:rgba(163,113,247,.15);color:#a371f7;border-radius:10px;padding:2px 9px;font-size:12px;margin-right:8px}
+.tag{display:inline-block;background:#21262d;border-radius:14px;padding:3px 11px;margin:3px 4px 0 0;font-size:12px}
+details{margin-top:10px}summary{color:#58a6ff;font-size:13px}
+pre{white-space:pre-wrap;font-size:12px;background:#0b0e14;padding:12px;border-radius:12px;max-height:300px;overflow:auto}
+.empty{color:#8b949e;font-size:13px;padding:8px 0}
+.day{font-size:17px;font-weight:700;color:#58a6ff;margin:16px 0 8px}
+.msg{max-width:88%;border-radius:16px;padding:10px 13px;margin:8px 0;font-size:14px;white-space:pre-wrap}
+.msg.user{background:linear-gradient(135deg,#1f6feb,#388bfd);color:#fff;margin-left:auto}
+.msg.ai{background:#1a2130;color:#e6edf3}
 </style></head><body>"""
 
     private fun lessonBlock(day: String, k: String, o: JSONObject): String {
