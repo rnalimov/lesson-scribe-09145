@@ -30,6 +30,9 @@ object Store {
     var agentPool: Int
         get() = prefs.getInt("pool", 8)
         set(v) { prefs.edit().putInt("pool", v.coerceIn(1, 12)).apply() }
+    var debug: Boolean
+        get() = prefs.getBoolean("debug", false)
+        set(v) { prefs.edit().putBoolean("debug", v).apply() }
     var maxUrl: String
         get() = prefs.getString("maxurl", "https://web.max.ru") ?: "https://web.max.ru"
         set(v) { prefs.edit().putString("maxurl", v).apply() }
