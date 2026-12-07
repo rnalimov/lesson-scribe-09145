@@ -7,7 +7,7 @@ import android.webkit.WebViewClient
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Fetcher(private val wv: WebView, private val cb: (JSONArray?, String) -> Unit, private val target: String = Store.cls) {
+class Fetcher(private val wv: WebView, private val target: String = Store.cls, private val cb: (JSONArray?, String) -> Unit) {
     private val h = Handler(Looper.getMainLooper())
     private var tries = 0; private var reloads = 0; private var finished = false
 
