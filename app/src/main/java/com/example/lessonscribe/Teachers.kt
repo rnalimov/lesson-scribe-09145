@@ -66,14 +66,14 @@ class TeachersActivity : Activity() {
             val wv = listWv ?: return
             wv.evaluateJavascript(js.getString("list")) { v ->
                 val o = try { JSONObject(unwrap(v)) } catch (e: Exception) { null }
-                if (o == null) { h.postDelayed(this, 1200); return@evaluateJavascript }
-                if (o.optString("stage") == "click") { h.postDelayed(this, 1200); return@evaluateJavascript }
+                if (o == null) { h.postDelayed(this, 700); return@evaluateJavascript }
+                if (o.optString("stage") == "click") { h.postDelayed(this, 700); return@evaluateJavascript }
                 val arr = o.optJSONArray("codes") ?: JSONArray()
                 var added = 0
                 for (i in 0 until arr.length()) { val c = arr.optString(i); if (c.isNotEmpty() && codes.add(c)) added++ }
                 if (added > 0) lastNew = polls
                 tv.text = "классов найдено: ${codes.size} · скролл…"
-                if (o.optBoolean("atEnd") && polls - lastNew > 3) startPool() else h.postDelayed(this, 700)
+                if (o.optBoolean("atEnd") && polls - lastNew > 3) startPool() else h.postDelayed(this, 400)
             }
         }
     }
@@ -83,7 +83,10 @@ class TeachersActivity : Activity() {
         started = true
         queue.addAll(codes)
         tv.text = "классов: ${codes.size} · парсю расписания пулом…"
-        val n = Store.agentPool
+        val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+        val safe = (am.memoryClass / 16).coerceIn(4, 16)
+        val n = minOf(Store.agentPool, safe)
+        tv.text = "агентов: $n (запрошено ${Store.agentPool}, безопасно $safe) · классов: ${codes.size}"
         for (i in 0 until n) {
             val wv = WebView(this)
             wv.settings.javaScriptEnabled = true
