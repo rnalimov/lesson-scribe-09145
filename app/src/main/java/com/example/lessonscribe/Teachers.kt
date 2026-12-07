@@ -41,7 +41,7 @@ class TeachersActivity : Activity() {
         root.addView(tv)
         pool = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.INVISIBLE }
         root.addView(pool, LinearLayout.LayoutParams(-1, 1))
-        val stop = Button(this).apply { text = "Стоп / сохранить"; setOnClickListener { finish() } }
+        val stop = Button(this).apply { text = "Стоп / сохранить"; setOnClickListener { finishSave() } }
         root.addView(stop)
         setContentView(root)
         val wv = WebView(this)
@@ -92,7 +92,7 @@ class TeachersActivity : Activity() {
             agents++
             assign(wv)
         }
-        if (queue.isEmpty()) finish()
+        if (queue.isEmpty()) finishSave()
     }
 
     private fun assign(wv: WebView) {
@@ -100,14 +100,14 @@ class TeachersActivity : Activity() {
         if (queue.isEmpty()) {
             idle++
             tv.text = "готово классов: ${codes.size - queue.size} · учителей: ${results.length()}"
-            if (idle >= agents) finish()
+            if (idle >= agents) finishSave()
             return
         }
         val code = queue.removeFirst()
-        Fetcher(wv, { lessons, _ ->
+        Fetcher(wv, code) { lessons, _ ->
             onLessons(code, lessons)
             assign(wv)
-        }, code).start()
+        }.start()
     }
 
     private fun onLessons(code: String, lessons: JSONArray?) {
@@ -126,7 +126,7 @@ class TeachersActivity : Activity() {
         tv.text = "очередь классов: ${queue.size} · учителей: ${results.length()}"
     }
 
-    private fun finish() {
+    private fun finishSave() {
         if (finished) return
         finished = true; stopped = true
         try { Store.mergeTeachersDay(results) } catch (e: Exception) {}
