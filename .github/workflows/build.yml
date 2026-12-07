@@ -15,6 +15,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 8.7
+      - name: Ensure stable keystore
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f app/keystore.jks ]; then
+            keytool -genkeypair -v -keystore app/keystore.jks -alias debug -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=LessonScribe"
+            git config user.name "ci-bot"
+            git config user.email "ci@local"
+            git add app/keystore.jks
+            git commit -m "ci: stable signing keystore"
+            git remote set-url origin https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git
+            git push origin HEAD:main
+          fi
       - name: Build
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Release APK
