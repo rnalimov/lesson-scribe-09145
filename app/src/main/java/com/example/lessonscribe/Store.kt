@@ -11,7 +11,10 @@ import java.util.Locale
 object Store {
     lateinit var app: Context
     fun init(c: Context) { app = c.applicationContext }
-    const val URL = "https://raspisanie.nikasoft.ru/63506790.html"
+    var URL: String
+        get() = prefs.getString("schedurl", "https://raspisanie.nikasoft.ru/63506790.html")
+            ?: "https://raspisanie.nikasoft.ru/63506790.html"
+        set(v) { prefs.edit().putString("schedurl", v).apply() }
     val WDS = arrayOf("пн","вт","ср","чт","пт","сб","вс")
 
     val prefs by lazy { app.getSharedPreferences("cfg", Context.MODE_PRIVATE) }
@@ -64,7 +67,7 @@ object Store {
         val out = JSONArray()
         val plan = plan(today()) ?: return out
         val seen = HashSet<String>()
-        val ds = days().filter { it < today() }
+        val ds = days().filter { it <= today() }
         for (i in 0 until plan.length()) {
             val subj = plan.getJSONObject(i).optString("subject")
             val k = subjectKey(subj)
