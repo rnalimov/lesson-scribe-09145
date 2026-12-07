@@ -92,7 +92,7 @@ class MainActivity : Activity() {
         content.addView(web, FrameLayout.LayoutParams(-1, -1))
         recScroll = ScrollView(this)
         recList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 24) }
-        recScroll.addView(recList, ScrollView.LayoutParams(-1, -2))
+        recScroll.addView(recList, FrameLayout.LayoutParams(-1, -2))
         recScroll.visibility = View.GONE
         content.addView(recScroll, FrameLayout.LayoutParams(-1, -1))
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
