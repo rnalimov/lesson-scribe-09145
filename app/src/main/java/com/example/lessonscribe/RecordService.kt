@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.*
 import android.webkit.WebView
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -224,13 +225,22 @@ events — события НЕ про ДЗ: олимпиады, конкурсы
                 if (Store.key.isEmpty()) { say("нет API-ключа — открой приложение 🔑"); Thread.sleep(30_000); continue }
                 val f = files[0]
                 say("расшифровка (${files.size} в очереди)…")
+                val id = f.nameWithoutExtension
+                Store.updateFrag(id, "status", "шумоподавление")
                 val ef = DfNet.enhance(f) ?: RnNoise.enhance(f)
-                val prepared = AudioUtil.to16k(ef ?: f)
+                val keep = ef ?: f
+                val pct = if (ef != null) AudioUtil.noisePct(f, keep) else 0
+                val fragFile = File(Store.dir("frag"), id + ".wav")
+                keep.copyTo(fragFile, overwrite = true)
+                Store.updateFrag(id, "pct", pct, "file", fragFile.name, "status", "расшифровка")
+                say("расшифровка фрагмента…")
+                val prepared = AudioUtil.to16k(keep)
                 val text = Groq.stt(prepared)
+                if (prepared != keep) { try { prepared.delete() } catch (_: Exception) {} }
                 if (ef != null) { try { ef.delete() } catch (_: Exception) {} }
-                if (prepared != f && prepared != ef) { try { prepared.delete() } catch (_: Exception) {} }
-                val p = f.nameWithoutExtension.split("_")
+                val p = id.split("_")
                 if (text.isNotBlank()) Store.txt(p[0], p[1].toInt()).appendText(text.trim() + "\n")
+                Store.updateFrag(id, "text", text.trim(), "status", "готово")
                 f.delete()
                 checkSummaries()
             } catch (e: Exception) { say("ошибка: ${e.message?.take(80)}"); Thread.sleep(30_000) }
