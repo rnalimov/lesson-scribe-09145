@@ -48,7 +48,7 @@ events — события НЕ про ДЗ: олимпиады, конкурсы
 
     override fun onCreate() {
         super.onCreate()
-        Store.init(this); running = true
+        Store.init(this); DfNet.init(this); running = true
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CH, "Запись уроков", NotificationManager.IMPORTANCE_LOW))
         Thread { workLoop() }.apply { isDaemon = true }.start()
@@ -224,7 +224,9 @@ events — события НЕ про ДЗ: олимпиады, конкурсы
                 if (Store.key.isEmpty()) { say("нет API-ключа — открой приложение 🔑"); Thread.sleep(30_000); continue }
                 val f = files[0]
                 say("расшифровка (${files.size} в очереди)…")
-                val text = Groq.stt(f)
+                val ef = DfNet.enhance(f)
+                val text = Groq.stt(ef ?: f)
+                if (ef != null) { try { ef.delete() } catch (_: Exception) {} }
                 val p = f.nameWithoutExtension.split("_")
                 if (text.isNotBlank()) Store.txt(p[0], p[1].toInt()).appendText(text.trim() + "\n")
                 f.delete()
