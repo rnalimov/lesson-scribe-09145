@@ -29,7 +29,7 @@ object Store {
         set(v) { prefs.edit().putString("model", v).apply() }
     var agentPool: Int
         get() = prefs.getInt("pool", 8)
-        set(v) { prefs.edit().putInt("pool", v.coerceIn(1, 12)).apply() }
+        set(v) { prefs.edit().putInt("pool", v.coerceIn(1, 100)).apply() }
     var debug: Boolean
         get() = prefs.getBoolean("debug", false)
         set(v) { prefs.edit().putBoolean("debug", v).apply() }
