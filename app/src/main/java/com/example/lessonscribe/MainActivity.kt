@@ -191,6 +191,8 @@ class MainActivity : Activity() {
 
     private fun settingsDialog() {
         val scroll = ScrollView(this)
+        scroll.layoutParams = android.view.ViewGroup.LayoutParams(-1, -1)
+        scroll.isFillViewport = true
         val lay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 0) }
         val ek = EditText(this).apply { hint = "Groq API key (gsk_…)"; setText(Store.key) }
         val ec = EditText(this).apply { hint = "Класс"; setText(Store.cls) }
