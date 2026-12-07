@@ -225,8 +225,10 @@ events — события НЕ про ДЗ: олимпиады, конкурсы
                 val f = files[0]
                 say("расшифровка (${files.size} в очереди)…")
                 val ef = DfNet.enhance(f) ?: RnNoise.enhance(f)
-                val text = Groq.stt(ef ?: f)
+                val prepared = AudioUtil.to16k(ef ?: f)
+                val text = Groq.stt(prepared)
                 if (ef != null) { try { ef.delete() } catch (_: Exception) {} }
+                if (prepared != f && prepared != ef) { try { prepared.delete() } catch (_: Exception) {} }
                 val p = f.nameWithoutExtension.split("_")
                 if (text.isNotBlank()) Store.txt(p[0], p[1].toInt()).appendText(text.trim() + "\n")
                 f.delete()
