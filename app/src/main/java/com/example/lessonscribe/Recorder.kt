@@ -7,6 +7,7 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import java.io.File
+import org.json.JSONObject
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -54,6 +55,9 @@ class Recorder(val day: String, val idx: Int) {
             val dur = seg.size * 0.03
             if (dur < 1.5 && !force) { seg.clear(); return }
             writeWav(File(Store.queue(), "${day}_${idx}_${segStart}.wav"), seg)
+            Store.addFrag(JSONObject().put("id", "${day}_${idx}_${segStart}").put("day", day)
+                .put("idx", idx).put("start", segStart).put("dur", dur)
+                .put("status", "шумоподавление").put("pct", 0).put("text", "").put("file", ""))
             seg.clear()
         }
 
