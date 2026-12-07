@@ -61,15 +61,16 @@ jobs:
           #include <string.h>
           #include <math.h>
           #include "rnnoise.h"
-          static short* rd(const char*p,long*n){FILE*f=fopen(p,"rb");if(!f)return 0;fseek(f,0,SEEK_END);long sz=ftell(f);fseek(f,44,SEEK_SET);long ns=(sz-44)/2;short*b=malloc(ns*2);fread(b,2,ns,f);fclose(f);*n=ns;return b;}
-          static void wr(const char*p,short*b,long n){FILE*f=fopen(p,"wb");unsigned int sr=16000,br=sr*2,dl=n*2;unsigned int riff=36+dl;fwrite("RIFF",1,4,f);fwrite(&riff,4,1,f);fwrite("WAVE",1,4,f);fwrite("fmt ",1,4,f);unsigned int fs=16;fwrite(&fs,4,1,f);unsigned short af=1,ch=1;fwrite(&af,2,1,f);fwrite(&ch,2,1,f);fwrite(&sr,4,1,f);fwrite(&br,4,1,f);unsigned short ba=2,bp=16;fwrite(&ba,2,1,f);fwrite(&bp,2,1,f);fwrite("data",1,4,f);fwrite(&dl,4,1,f);fwrite(b,2,n,f);fclose(f);}
-          int main(int argc,char**argv){if(argc<3)return 1;long n=0;short*in=rd(argv[1],&n);if(!in)return 2;
-            long up=n*3;float*u=malloc(up*4);for(long i=0;i<up;i++){long x=i/3;long f=i%3;float a=in[x];float b=(x+1<n)?in[x+1]:in[x];u[i]=a+(b-a)*(f/3.0f);}
+          static short* rd(const char*p,long*n,unsigned int*sr){FILE*f=fopen(p,"rb");if(!f)return 0;unsigned int h[11];fread(h,4,11,f);*sr=h[6];fseek(f,0,SEEK_END);long sz=ftell(f);fseek(f,44,SEEK_SET);long ns=(sz-44)/2;short*b=malloc(ns*2);fread(b,2,ns,f);fclose(f);*n=ns;return b;}
+          static void wr(const char*p,short*b,long n){FILE*f=fopen(p,"wb");unsigned int sr=48000,br=sr*2,dl=n*2;unsigned int riff=36+dl;fwrite("RIFF",1,4,f);fwrite(&riff,4,1,f);fwrite("WAVE",1,4,f);fwrite("fmt ",1,4,f);unsigned int fs=16;fwrite(&fs,4,1,f);unsigned short af=1,ch=1;fwrite(&af,2,1,f);fwrite(&ch,2,1,f);fwrite(&sr,4,1,f);fwrite(&br,4,1,f);unsigned short ba=2,bp=16;fwrite(&ba,2,1,f);fwrite(&bp,2,1,f);fwrite("data",1,4,f);fwrite(&dl,4,1,f);fwrite(b,2,n,f);fclose(f);}
+          int main(int argc,char**argv){if(argc<3)return 1;long n=0;unsigned int sr=0;short*in=rd(argv[1],&n,&sr);if(!in)return 2;if(sr==0)sr=16000;
+            long up=n*48000L/sr;float*u=malloc(up*4);
+            for(long i=0;i<up;i++){double x=(double)i*sr/48000.0;long x0=(long)x;double fr=x-x0;float a=in[x0];float b=(x0+1<n)?in[x0+1]:in[x0];u[i]=a+(b-a)*fr;}
             DenoiseState*st=rnnoise_create(0);float frame[480];float oframe[480];
             for(long i=0;i+480<=up;i+=480){for(int k=0;k<480;k++)frame[k]=u[i+k];rnnoise_process_frame(st,oframe,frame);for(int k=0;k<480;k++)u[i+k]=oframe[k];}
             rnnoise_destroy(st);
-            short*out=malloc(n*2);for(long i=0;i<n;i++){float s=(u[i*3]+u[i*3+1]+u[i*3+2])/3.0f;if(s>32767)s=32767;if(s<-32768)s=-32768;out[i]=(short)s;}
-            wr(argv[2],out,n);return 0;}
+            short*out=malloc(up*2);for(long i=0;i<up;i++){float s=u[i];if(s>32767)s=32767;if(s<-32768)s=-32768;out[i]=(short)s;}
+            wr(argv[2],out,up);return 0;}
           EOF
           W=$GITHUB_WORKSPACE
           mkdir -p $W/app/src/main/jniLibs/arm64-v8a $W/app/src/main/jniLibs/armeabi-v7a
