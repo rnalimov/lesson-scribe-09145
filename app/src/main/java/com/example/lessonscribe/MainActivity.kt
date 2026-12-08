@@ -180,7 +180,9 @@ class MainActivity : Activity() {
 
     private fun recCard(o: JSONObject): LinearLayout {
         val id = o.optString("id"); val st = o.optString("status"); val pct = o.optInt("pct")
-        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = bg("#151a23", 20f); setPadding(28, 24, 28, 24) }
+        val hue = (id.hashCode().toLong() and 0xffffffffL).mod(360L).toFloat()
+        val cardColor = Color.HSVToColor(floatArrayOf(hue, 0.45f, 0.20f))
+        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = GradientDrawable().apply { setColor(cardColor); cornerRadius = 20f }; setPadding(28, 24, 28, 24) }
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val tm = SimpleDateFormat("HH:mm", Locale.US).format(Date(o.optLong("start")))
         row1.addView(TextView(this).apply { text = tm; textSize = 20f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -213,6 +215,15 @@ class MainActivity : Activity() {
         }
         row3.addView(playBtn, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, 12, 0) })
         row3.addView(txtBtn)
+        val delBtn = iconBtn(R.drawable.ic_delete) {
+            AlertDialog.Builder(this).setTitle("Удалить фрагмент?").setMessage(id)
+                .setPositiveButton("Удалить") { _, _ ->
+                    try { File(Store.dir("frag"), o.optString("file")).delete() } catch (e: Exception) {}
+                    Store.deleteFrag(id); buildRecords()
+                }.setNegativeButton("Отмена", null).show()
+        }
+        delBtn.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#f85149"))
+        row3.addView(delBtn, LinearLayout.LayoutParams(-2, -2).apply { setMargins(12, 0, 0, 0) })
         card.addView(row3)
         card.addView(full, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 14, 0, 0) })
         return card
