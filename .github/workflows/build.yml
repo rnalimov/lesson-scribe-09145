@@ -52,7 +52,7 @@ jobs:
           EOF
           W=$GITHUB_WORKSPACE; mkdir -p $W/app/src/main/jniLibs/arm64-v8a
           cd /tmp/rn || exit 0
-          $CC -O2 -Iinclude -Isrc /tmp/w.c src/denoise.c src/rnn.c src/rnn_data.c src/pitch.c src/kiss_fft.c src/celt_lpc.c -lm -o $W/app/src/main/jniLibs/arm64-v8a/librnnoise.so || true
+          $CC -O2 -Iinclude -Isrc /tmp/w.c src/*.c -lm -o $W/app/src/main/jniLibs/arm64-v8a/librnnoise.so || true
       - name: Build
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Release
