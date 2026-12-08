@@ -180,37 +180,63 @@ class MainActivity : Activity() {
 
     private fun recCard(o: JSONObject): LinearLayout {
         val id = o.optString("id"); val st = o.optString("status"); val pct = o.optInt("pct")
-        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = bg("#151a23", 20f); setPadding(26, 20, 26, 20) }
+        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = bg("#151a23", 20f); setPadding(28, 24, 28, 24) }
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val tm = SimpleDateFormat("HH:mm", Locale.US).format(Date(o.optLong("start")))
-        row1.addView(TextView(this).apply { text = "$tm · урок ${o.optInt("idx")}"; textSize = 16f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
-        val stColor = when (st) { "готово" -> "#3fb950"; "расшифровка" -> "#388bfd"; "шумоподавление" -> "#e0a63a"; else -> "#8b949e" }
-        row1.addView(TextView(this).apply { text = st; textSize = 11f; setTextColor(Color.parseColor(stColor)); background = bg("#21262d", 14f); setPadding(16, 6, 16, 6) })
+        row1.addView(TextView(this).apply { text = tm; textSize = 20f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+        val stColor: String; val stBg: String
+        when (st) {
+            "готово" -> { stColor = "#3fb950"; stBg = "#12261a" }
+            "расшифровка" -> { stColor = "#388bfd"; stBg = "#10203a" }
+            "шумоподавление" -> { stColor = "#e0a63a"; stBg = "#2a2110" }
+            "ошибка" -> { stColor = "#f85149"; stBg = "#2a1210" }
+            else -> { stColor = "#8b949e"; stBg = "#21262d" }
+        }
+        row1.addView(TextView(this).apply { text = st; textSize = 11f; setTextColor(Color.parseColor(stColor)); background = bg(stBg, 14f); setPadding(18, 8, 18, 8) })
         card.addView(row1)
-        card.addView(TextView(this).apply { text = "${o.optInt("dur")}с · ${o.optString("day")} · шумодав ${pct}%"; textSize = 12f; setTextColor(Color.parseColor("#8b949e")); setPadding(0, 8, 0, 0) })
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 12, 0, 0) }
-        val playBtn = chip(if (playingId == id) "⏸" else "▶") {}
+        val meta = StringBuilder().append(o.optString("day")).append(" · урок ").append(o.optInt("idx"))
+        val dur = o.optInt("dur"); if (dur > 0) meta.append(" · ").append(dur).append("с")
+        if (pct > 0) meta.append(" · шумодав ").append(pct).append("%")
+        card.addView(TextView(this).apply { text = meta.toString(); textSize = 12f; setTextColor(Color.parseColor("#8b949e")); setPadding(0, 8, 0, 0) })
+        val txt = o.optString("text")
+        val preview = TextView(this).apply { textSize = 13f; setTextColor(Color.parseColor("#c9d1d9")); maxLines = 2; setPadding(0, 12, 0, 0); visibility = View.GONE }
+        if (txt.isNotEmpty()) { preview.text = txt; preview.visibility = View.VISIBLE }
+        card.addView(preview)
+        val full = TextView(this).apply { text = txt.ifEmpty { "(расшифровки ещё нет)" }; textSize = 13f; setTextColor(Color.parseColor("#c9d1d9")); background = bg("#0b0e14", 14f); setPadding(22, 18, 22, 18); visibility = View.GONE; setLineSpacing(0f, 1.25f) }
+        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 16, 0, 0) }
+        val playBtn = iconBtn(if (playingId == id) R.drawable.ic_pause else R.drawable.ic_play) {}
         playBtn.setOnClickListener { togglePlay(id, File(Store.dir("frag"), o.optString("file")), playBtn) }
-        val txtView = TextView(this).apply { text = o.optString("text").ifEmpty { "(расшифровки ещё нет)" }; textSize = 13f; setTextColor(Color.parseColor("#c9d1d9")); background = bg("#0b0e14", 14f); setPadding(20, 16, 20, 16); visibility = View.GONE }
-        val txtBtn = chip("📄 текст") { txtView.visibility = if (txtView.visibility == View.GONE) View.VISIBLE else View.GONE }
-        row3.addView(playBtn, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, 10, 0) })
+        val txtBtn = iconBtn(R.drawable.ic_doc) {
+            val show = full.visibility == View.GONE
+            full.visibility = if (show) View.VISIBLE else View.GONE
+            preview.visibility = if (show) View.GONE else if (txt.isNotEmpty()) View.VISIBLE else View.GONE
+        }
+        row3.addView(playBtn, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, 12, 0) })
         row3.addView(txtBtn)
         card.addView(row3)
-        card.addView(txtView, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 12, 0, 0) })
+        card.addView(full, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 14, 0, 0) })
         return card
     }
 
+    private fun iconBtn(res: Int, f: () -> Unit): Button = Button(this).apply {
+        setCompoundDrawablesWithIntrinsicBounds(res, 0, 0, 0)
+        text = ""; setTextColor(Color.parseColor("#e6edf3"))
+        background = bg("#1a2130", 18f); setPadding(24, 14, 24, 14)
+        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+        setOnClickListener { f() }
+    }
+
     private fun togglePlay(id: String, file: File, btn: Button) {
-        if (playingId == id) { stopPlay(); btn.text = "▶"; return }
+        if (playingId == id) { stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0); return }
         stopPlay()
-        if (!file.exists()) { btn.text = "▶"; return }
+        if (!file.exists()) { btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0); return }
         try {
             player = MediaPlayer().apply {
                 setDataSource(file.absolutePath); prepare(); start()
-                setOnCompletionListener { stopPlay(); btn.text = "▶" }
+                setOnCompletionListener { stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0) }
             }
-            playingId = id; btn.text = "⏸"
-        } catch (e: Exception) { stopPlay(); btn.text = "▶" }
+            playingId = id; btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_pause, 0, 0, 0)
+        } catch (e: Exception) { stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0) }
     }
 
     private fun stopPlay() {
