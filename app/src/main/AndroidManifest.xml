@@ -11,7 +11,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
-    <application android:label="Сводки уроков" android:icon="@android:drawable/sym_def_app_icon" android:extractNativeLibs="true">
+    <application android:label="Сводки уроков" android:icon="@android:drawable/sym_def_app_icon" android:extractNativeLibs="true" android:largeHeap="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>

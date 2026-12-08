@@ -36,6 +36,11 @@ class MainActivity : Activity() {
     private var player: MediaPlayer? = null
     private var playingId: String? = null
     private var playingBtn: Button? = null
+    private lateinit var attachScroll: HorizontalScrollView
+    private lateinit var attachRow: LinearLayout
+    private lateinit var confirmBar: LinearLayout
+    private lateinit var confirmTv: TextView
+    private var pendingAsk: Agent.Ask? = null
 
     private val recv = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
@@ -43,6 +48,13 @@ class MainActivity : Activity() {
                 statusTv.text = RecordService.status
                 if (tab == 2) { if (player == null) buildRecords() } else showTab(tab)
             }
+        }
+    }
+
+    private val nav = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            val s = i?.getStringExtra("screen") ?: return
+            runOnUiThread { showTab(when (s) { "days" -> 1; "records" -> 2; "chat" -> 3; else -> 0 }) }
         }
     }
 
@@ -113,8 +125,20 @@ class MainActivity : Activity() {
         chatRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(20, 6, 20, 10); visibility = View.GONE }
         editQ = EditText(this).apply { hint = "Спроси про уроки…"; setTextColor(Color.parseColor("#e6edf3")); setHintTextColor(Color.parseColor("#8b949e")); background = bg("#151a23", 24f); setPadding(28, 16, 28, 16) }
         sendBtn = chip("➤") { send() }
+        chatRow.addView(chip("📎") { pick() }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, 10, 0) })
         chatRow.addView(editQ, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, 10, 0) })
         chatRow.addView(sendBtn)
+        attachRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(20, 0, 20, 4) }
+        attachScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE; addView(attachRow) }
+        root.addView(attachScroll)
+        confirmBar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 14, 24, 14); background = bg("#2a2110", 18f); visibility = View.GONE }
+        confirmTv = TextView(this).apply { textSize = 13f; setTextColor(Color.parseColor("#e0a63a")) }
+        confirmBar.addView(confirmTv)
+        val cbtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 10, 0, 0) }
+        cbtns.addView(chip("Разрешить") { approve(true) }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, 10, 0) })
+        cbtns.addView(chip("Отклонить") { approve(false) })
+        confirmBar.addView(cbtns)
+        root.addView(confirmBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(20, 0, 20, 6) })
         root.addView(chatRow)
 
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#10141c")); setPadding(8, 8, 8, 12) }
@@ -126,6 +150,9 @@ class MainActivity : Activity() {
         setContentView(root)
         val f = IntentFilter(RecordService.UPD)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(recv, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(recv, f)
+        val nf = IntentFilter(Tools.NAV)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(nav, nf, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(nav, nf)
+        Agent.loadAsk()?.let { pendingAsk = it; confirmTv.text = "Ассистент просит разрешение: " + it.title }
         showTab(0)
     }
 
@@ -139,7 +166,7 @@ class MainActivity : Activity() {
     }
 
     override fun onResume() { super.onResume(); statusTv.text = RecordService.status; showTab(tab) }
-    override fun onDestroy() { unregisterReceiver(recv); stopPlay(); super.onDestroy() }
+    override fun onDestroy() { unregisterReceiver(recv); try { unregisterReceiver(nav) } catch (_: Exception) {}; stopPlay(); super.onDestroy() }
 
     private fun showTab(i: Int) {
         tab = i
@@ -152,13 +179,16 @@ class MainActivity : Activity() {
         recScroll.visibility = if (i == 2) View.VISIBLE else View.GONE
         ctxSpinner.visibility = if (i == 3) View.VISIBLE else View.GONE
         chatRow.visibility = if (i == 3) View.VISIBLE else View.GONE
+        confirmBar.visibility = if (i == 3 && pendingAsk != null) View.VISIBLE else View.GONE
+        attachScroll.visibility = if (i == 3 && Store.attachments().length() > 0) View.VISIBLE else View.GONE
         when (i) {
             0 -> load(Store.htmlToday())
             1 -> load(Store.htmlDays())
             2 -> buildRecords()
             3 -> {
-                val opts = mutableListOf("Все дни", "MAX"); opts.addAll(Store.days())
+                val opts = mutableListOf("Все дни", "MAX", "Учителя"); opts.addAll(Store.days())
                 ctxSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
+                buildAttachRow()
                 load(Store.htmlChat(busy)); scrollChat()
             }
         }
@@ -283,27 +313,109 @@ class MainActivity : Activity() {
     }
 
     // ---------- чат ----------
+    private fun mode(): String {
+        val pos = ctxSpinner.selectedItemPosition
+        return when (pos) { 0 -> "all"; 1 -> "max"; 2 -> "teachers"; else -> ctxSpinner.selectedItem?.toString() ?: "all" }
+    }
+
     private fun send() {
         val msg = editQ.text.toString().trim()
         if (msg.isEmpty() || busy) return
+        if (Store.key.isEmpty()) { toast("Сначала укажи Groq-ключ в 🔑"); return }
         editQ.setText(""); busy = true; sendBtn.isEnabled = false
         Store.appendChat("user", msg)
         load(Store.htmlChat(busy)); scrollChat()
-        val pos = ctxSpinner.selectedItemPosition
-        val day = when (pos) { 0 -> "all"; 1 -> "max"; else -> ctxSpinner.selectedItem.toString() }
+        val m = mode()
         Thread {
-            var reply = ""
-            try {
-                val system = "Ты — ассистент школьника. Отвечай ТОЛЬКО на основе данных ниже. Не повторяй одно и то же, будь краток, по-русски. Если информации нет — честно скажи.\n\nДАННЫЕ:\n" + buildContext(day)
-                reply = Groq.chatWithContext(system, Store.loadChat())
-                val clean = Store.sanitize(reply)
-                Store.appendChat("assistant", if (clean.isEmpty()) "Пустой ответ — попробуй ещё раз." else clean)
-            } catch (e: Exception) {
-                reply = "Ошибка: " + (e.message ?: "нет связи").take(160)
-                try { Store.appendChat("assistant", reply) } catch (_: Exception) {}
-            }
-            runOnUiThread { busy = false; sendBtn.isEnabled = true; load(Store.htmlChat(busy)); scrollChat() }
+            val res = try { Agent.run(Agent.startMessages(msg, m)) { ev -> toolLog(ev) } }
+                      catch (e: Exception) { Agent.Res("Ошибка: " + (e.message ?: "нет связи").take(200), null) }
+            handleRes(res)
         }.start()
+    }
+
+    private fun toolLog(ev: String) {
+        Store.appendChat("tool", ev)
+        runOnUiThread { if (tab == 3) { load(Store.htmlChat(true)); scrollChat() } }
+    }
+
+    private fun handleRes(res: Agent.Res) = runOnUiThread {
+        val a = res.ask
+        if (a != null) {
+            pendingAsk = a; Agent.saveAsk(a)
+            confirmTv.text = "Ассистент просит разрешение: " + a.title
+            confirmBar.visibility = if (tab == 3) View.VISIBLE else View.GONE
+            busy = false; sendBtn.isEnabled = true
+            load(Store.htmlChat(false)); scrollChat()
+        } else {
+            val clean = Store.sanitize(res.text)
+            Store.appendChat("assistant", clean.ifEmpty { "Пустой ответ — попробуй ещё раз." })
+            busy = false; sendBtn.isEnabled = true
+            load(Store.htmlChat(false)); scrollChat()
+        }
+    }
+
+    private fun approve(ok: Boolean) {
+        val a = pendingAsk ?: return
+        pendingAsk = null; Agent.clearAsk(); confirmBar.visibility = View.GONE
+        busy = true; sendBtn.isEnabled = false; load(Store.htmlChat(true)); scrollChat()
+        Thread {
+            val res = try { Agent.resume(a, ok) { ev -> toolLog(ev) } }
+                      catch (e: Exception) { Agent.Res("Ошибка: " + (e.message ?: "").take(200), null) }
+            handleRes(res)
+        }.start()
+    }
+
+    private fun toast(s: String) { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
+
+    private fun pick() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "*/*"
+        i.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "image/*", "text/plain"))
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try { startActivityForResult(i, 71) } catch (e: Exception) { toast("Не удалось открыть выбор файла") }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 71 || resultCode != RESULT_OK || data == null) return
+        val uris = ArrayList<Uri>()
+        data.data?.let { uris.add(it) }
+        val cd = data.clipData
+        if (cd != null) for (k in 0 until cd.itemCount) uris.add(cd.getItemAt(k).uri)
+        if (uris.isEmpty()) return
+        Thread {
+            for (u in uris) {
+                runOnUiThread { statusTv.text = "читаю файл…" }
+                val r = try { Docs.extract(this, u) { s -> runOnUiThread { statusTv.text = s } } }
+                        catch (e: Exception) { Docs.Res("файл", "", e.message ?: "ошибка") }
+                if (r.text.isNotEmpty()) {
+                    Store.addAttachment(r.name, r.note, r.text)
+                    Store.appendChat("tool", "📎 " + r.name + " — " + r.text.length + " симв. (" + r.note + ")")
+                } else Store.appendChat("tool", "📎 " + r.name + " — не прочитан: " + r.note)
+                runOnUiThread {
+                    statusTv.text = RecordService.status
+                    buildAttachRow()
+                    if (tab == 3) { load(Store.htmlChat(busy)); scrollChat() }
+                }
+            }
+        }.start()
+    }
+
+    private fun buildAttachRow() {
+        attachRow.removeAllViews()
+        val at = Store.attachments()
+        attachScroll.visibility = if (tab == 3 && at.length() > 0) View.VISIBLE else View.GONE
+        for (i in 0 until at.length()) {
+            val x = at.optJSONObject(i) ?: continue
+            val file = x.optString("file")
+            val b = chip("📄 " + x.optString("name").take(22) + " ✕") { Store.removeAttachment(file); buildAttachRow() }
+            b.textSize = 11f
+            attachRow.addView(b, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, 8, 0) })
+        }
     }
 
     private fun buildContext(day: String): String {
@@ -362,7 +474,8 @@ class MainActivity : Activity() {
         val es = EditText(this).apply { hint = "Ссылка расписания (nikasoft .html)"; setText(Store.URL) }
         val cb = android.widget.CheckBox(this).apply { text = "Debug-режим (force-кнопки)"; isChecked = Store.debug }
         val ch = android.widget.CheckBox(this).apply { text = "Чатовый помощник (отвечать в Max)"; isChecked = Store.chatHelper }
-        lay.addView(ek); lay.addView(ec); lay.addView(em); lay.addView(ep); lay.addView(eu); lay.addView(eq); lay.addView(es); lay.addView(cb); lay.addView(ch)
+        val ca = android.widget.CheckBox(this).apply { text = "ИИ может выполнять действия (с подтверждением)"; isChecked = Store.aiActions }
+        lay.addView(ek); lay.addView(ec); lay.addView(em); lay.addView(ep); lay.addView(eu); lay.addView(eq); lay.addView(es); lay.addView(cb); lay.addView(ch); lay.addView(ca)
         scroll.addView(lay)
         AlertDialog.Builder(this).setTitle("Настройки").setView(scroll)
             .setPositiveButton("OK") { _, _ ->
@@ -375,6 +488,7 @@ class MainActivity : Activity() {
                 Store.URL = es.text.toString().trim().ifEmpty { "https://raspisanie.nikasoft.ru/63506790.html" }
                 Store.debug = cb.isChecked
                 Store.chatHelper = ch.isChecked
+                Store.aiActions = ca.isChecked
             }.setNegativeButton("Отмена", null).show()
     }
 

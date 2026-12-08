@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
@@ -36,13 +37,17 @@ class MaxService : Service() {
         wv.webViewClient = object : WebViewClient() { override fun onPageFinished(v: WebView?, u: String?) { pageReady = true } }
         h.postDelayed(tick, 8000)
     }
-    override fun onStartCommand(i: Intent?, f: Int, s: Int): Int = START_STICKY
+    override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
+        if (i?.getStringExtra("act") == "SEND") h.post { ensureLoaded { sendOutbox() } }
+        return START_STICKY
+    }
     override fun onDestroy() { h.removeCallbacks(tick); try { wv.destroy() } catch (e: Exception) {}; super.onDestroy() }
     private val tick = object : Runnable {
         override fun run() {
             val c = Calendar.getInstance(); val hour = c.get(Calendar.HOUR_OF_DAY); val day = Store.today()
             if (hour == 21 && c.get(Calendar.MINUTE) < 6 && lastDaily != day) { lastDaily = day; Store.lastMaxDay = day; ensureLoaded { monthlyScroll() } }
             if (Store.chatHelper && hour in 9..20) { val now = System.currentTimeMillis(); if (now - lastAssist >= 180000) { lastAssist = now; ensureLoaded { assist() } } }
+            if (Store.outbox().length() > 0) ensureLoaded { sendOutbox() }
             h.postDelayed(this, 20000)
         }
     }
@@ -94,7 +99,39 @@ class MaxService : Service() {
             }.start()
         }
     }
+    private fun chatQuery(): String {
+        val q = Store.maxQuery.trim()
+        return if (q.isNotEmpty()) q.lowercase() else Store.cls.lowercase().replace(Regex("\\s+"), "")
+    }
+
+    /** Отправка сообщений, которые пользователь разрешил ассистенту отправить. */
+    private fun sendOutbox() {
+        val o = Store.outbox().optJSONObject(0) ?: return
+        val id = o.optString("id"); val text = o.optString("text").take(700)
+        if (text.isEmpty()) { Store.dropOutbox(id); return }
+        wv.evaluateJavascript(js.getString("find").replace("__Q__", JSONObject.quote(chatQuery()))) { fv ->
+            val fo = try { JSONObject(unwrap(fv)) } catch (e: Exception) { null }
+            if (fo == null || !fo.optBoolean("ok")) {
+                Store.maxSendError = "Чат MAX не найден — открой 💬 MAX и выбери чат вручную"
+                return@evaluateJavascript
+            }
+            h.postDelayed({
+                wv.evaluateJavascript(js.getString("send").replace("__T__", JSONObject.quote(text))) { sv ->
+                    val so = try { JSONObject(unwrap(sv)) } catch (e: Exception) { null }
+                    if (so != null && so.optBoolean("ok")) {
+                        Store.dropOutbox(id); Store.markMaxSent(); Store.maxSendError = ""
+                        Store.appendMax(JSONArray().put(JSONObject().put("day", Store.today()).put("sender", "(отправлено)").put("text", text)))
+                        try { sendBroadcast(Intent(RecordService.UPD).setPackage(packageName)) } catch (e: Exception) {}
+                        h.postDelayed({ sendOutbox() }, 5000)
+                    } else Store.maxSendError = "Не удалось отправить сообщение в MAX"
+                }
+            }, 2500)
+        }
+    }
+
     private fun resolveDay(d: String): String { val c = Calendar.getInstance(); return when (d) { "TODAY" -> Store.today(); "YESTER" -> { c.add(Calendar.DAY_OF_YEAR, -1); SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time) }; else -> d } }
     private fun dayMinus(n: Int): String { val c = Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR, -n); return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time) }
-    companion object { fun unwrap(v: String?): String { if (v == null || v == "null" || v.isEmpty()) return ""; return try { JSONArray("[$v]").getString(0) } catch (e: Exception) { v } } }
+    companion object {
+        fun kick(c: Context) { try { c.startForegroundService(Intent(c, MaxService::class.java).putExtra("act", "SEND")) } catch (e: Exception) {} }
+        fun unwrap(v: String?): String { if (v == null || v == "null" || v.isEmpty()) return ""; return try { JSONArray("[$v]").getString(0) } catch (e: Exception) { v } } }
 }
