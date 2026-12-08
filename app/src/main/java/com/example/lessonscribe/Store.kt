@@ -159,6 +159,11 @@ object Store {
         for (i in 0 until a.length()) if (a.getJSONObject(i).optString("id") == id) return
         a.put(o); fragsFile().writeText(a.toString())
     }
+    @Synchronized fun deleteFrag(id: String) {
+        val a = frags(); val out = JSONArray()
+        for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.optString("id") != id) out.put(o) }
+        fragsFile().writeText(out.toString())
+    }
     @Synchronized fun updateFrag(id: String, vararg kv: Any) {
         val a = frags()
         for (i in 0 until a.length()) {
