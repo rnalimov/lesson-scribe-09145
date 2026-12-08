@@ -8,6 +8,7 @@ object DfNet {
     private var loaded = false
     private var bin: File? = null
     private var modelDir: File? = null
+    private var failed = false
 
     fun init(ctx: Context) {
         try {
@@ -35,7 +36,7 @@ object DfNet {
     }
 
     fun enhance(src: File): File? {
-        if (!loaded) return null
+        if (!loaded || failed) return null
         val b = bin ?: return null
         val md = modelDir ?: return null
         val outDir = File(src.parentFile, "df"); outDir.mkdirs()
@@ -47,12 +48,13 @@ object DfNet {
         for (cmd in variants) {
             try {
                 val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
-                val done = p.waitFor(180, TimeUnit.SECONDS)
-                if (!done) { p.destroyForcibly(); continue }
+                val done = p.waitFor(60, TimeUnit.SECONDS)
+                if (!done || p.exitValue() != 0) { p.destroyForcibly(); continue }
                 val produced = outDir.listFiles()?.firstOrNull { it.name.endsWith(".wav") && it.length() > 1000 }
                 if (produced != null) return produced
             } catch (e: Exception) { continue }
         }
+        failed = true
         return null
     }
 }
