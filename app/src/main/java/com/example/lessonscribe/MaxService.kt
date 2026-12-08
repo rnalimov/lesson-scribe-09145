@@ -112,7 +112,12 @@ class MaxService : Service() {
         wv.evaluateJavascript(js.getString("find").replace("__Q__", JSONObject.quote(chatQuery()))) { fv ->
             val fo = try { JSONObject(unwrap(fv)) } catch (e: Exception) { null }
             if (fo == null || !fo.optBoolean("ok")) {
-                Store.maxSendError = "Чат MAX не найден — открой 💬 MAX и выбери чат вручную"
+                Store.maxSendError = "чат MAX не найден"
+                if (Store.bumpOutbox(id) >= 8) {
+                    Store.dropOutbox(id)
+                    Store.appendChat("tool", "⛔ MAX: сообщение не отправлено — чат не найден. Открой 💬 MAX, войди и выбери чат класса.")
+                    try { sendBroadcast(Intent(RecordService.UPD).setPackage(packageName)) } catch (e: Exception) {}
+                }
                 return@evaluateJavascript
             }
             h.postDelayed({
@@ -123,7 +128,14 @@ class MaxService : Service() {
                         Store.appendMax(JSONArray().put(JSONObject().put("day", Store.today()).put("sender", "(отправлено)").put("text", text)))
                         try { sendBroadcast(Intent(RecordService.UPD).setPackage(packageName)) } catch (e: Exception) {}
                         h.postDelayed({ sendOutbox() }, 5000)
-                    } else Store.maxSendError = "Не удалось отправить сообщение в MAX"
+                    } else {
+                        Store.maxSendError = "не удалось отправить в MAX"
+                        if (Store.bumpOutbox(id) >= 8) {
+                            Store.dropOutbox(id)
+                            Store.appendChat("tool", "⛔ MAX: сообщение не отправлено (поле ввода не найдено). Открой чат вручную и повтори просьбу.")
+                            try { sendBroadcast(Intent(RecordService.UPD).setPackage(packageName)) } catch (e: Exception) {}
+                        }
+                    }
                 }
             }, 2500)
         }

@@ -45,7 +45,7 @@ class MainActivity : Activity() {
     private val recv = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             runOnUiThread {
-                statusTv.text = RecordService.status
+                statusTv.text = statusLine()
                 if (tab == 2) { if (player == null) buildRecords() } else showTab(tab)
             }
         }
@@ -99,7 +99,7 @@ class MainActivity : Activity() {
         addChip("⏹") { RecordService.start(this, "STOP") }
         addChip("🗓") { startActivity(Intent(this, ScheduleActivity::class.java)) }
         addChip("💬") { startActivity(Intent(this, MaxActivity::class.java)) }
-        addChip("🧹") { Store.clearChat(); if (tab == 3) { load(Store.htmlChat(busy)); scrollChat() } }
+        addChip("🧹") { Store.clearChat(); Agent.clearAsk(); pendingAsk = null; confirmBar.visibility = View.GONE; if (tab == 3) { load(Store.htmlChat(busy)); scrollChat() } }
         addChip("🔑") { settingsDialog() }
         addChip("🔋") { battery() }
         if (Store.debug) {
@@ -165,7 +165,14 @@ class MainActivity : Activity() {
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0; setPadding(4, 12, 4, 12)
     }
 
-    override fun onResume() { super.onResume(); statusTv.text = RecordService.status; showTab(tab) }
+    override fun onResume() { super.onResume(); statusTv.text = statusLine(); showTab(tab) }
+
+    private fun statusLine(): String {
+        val err = Store.maxSendError
+        val ob = Store.outbox().length()
+        val tail = if (ob > 0) " · в очередь MAX: $ob" + (if (err.isNotEmpty()) " ($err)" else "") else ""
+        return RecordService.status + tail
+    }
     override fun onDestroy() { unregisterReceiver(recv); try { unregisterReceiver(nav) } catch (_: Exception) {}; stopPlay(); super.onDestroy() }
 
     private fun showTab(i: Int) {
@@ -397,7 +404,7 @@ class MainActivity : Activity() {
                     Store.appendChat("tool", "📎 " + r.name + " — " + r.text.length + " симв. (" + r.note + ")")
                 } else Store.appendChat("tool", "📎 " + r.name + " — не прочитан: " + r.note)
                 runOnUiThread {
-                    statusTv.text = RecordService.status
+                    statusTv.text = statusLine()
                     buildAttachRow()
                     if (tab == 3) { load(Store.htmlChat(busy)); scrollChat() }
                 }

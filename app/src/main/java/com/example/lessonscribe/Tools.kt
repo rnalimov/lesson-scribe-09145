@@ -171,7 +171,8 @@ object Tools {
             val out = JSONArray()
             for (x in list) out.put(o("id" to x.optString("id"), "day" to x.optString("day"), "idx" to x.optInt("idx"),
                 "kind" to x.optString("kind").ifEmpty { Store.lessonKind(x.optString("day"), x.optInt("idx")) },
-                "start" to x.optLong("start"), "dur" to x.optInt("dur"), "status" to x.optString("status"),
+                "time" to java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(x.optLong("start"))),
+                "dur" to x.optInt("dur"), "status" to x.optString("status"),
                 "preview" to x.optString("text").take(160)))
             out.toString()
         })

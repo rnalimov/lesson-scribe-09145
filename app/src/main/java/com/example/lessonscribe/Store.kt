@@ -274,6 +274,12 @@ object Store {
         a.put(JSONObject().put("id", System.currentTimeMillis().toString()).put("text", text).put("ts", System.currentTimeMillis()))
         outboxFile().writeText(a.toString()); return true
     }
+    @Synchronized fun bumpOutbox(id: String): Int {
+        val a = outbox(); var n = 0
+        for (i in 0 until a.length()) { val o = a.optJSONObject(i) ?: continue
+            if (o.optString("id") == id) { n = o.optInt("tries") + 1; o.put("tries", n) } }
+        outboxFile().writeText(a.toString()); return n
+    }
     @Synchronized fun dropOutbox(id: String) {
         val a = outbox(); val out = JSONArray()
         for (i in 0 until a.length()) { val o = a.optJSONObject(i) ?: continue; if (o.optString("id") != id) out.put(o) }
