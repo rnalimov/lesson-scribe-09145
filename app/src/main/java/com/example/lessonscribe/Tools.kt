@@ -20,9 +20,39 @@ object Tools {
 
     fun defs(): JSONArray {
         val a = JSONArray()
-        for (t in all.values) a.put(o("type" to "function",
-            "function" to o("name" to t.name, "description" to t.desc, "parameters" to t.params)))
+        for (t in all.values) {
+            a.put(
+                o(
+                    "type" to "function",
+                    "function" to o(
+                        "name" to t.name,
+                        "description" to t.desc.take(120),
+                        "parameters" to compactSchema(t.params)
+                    )
+                )
+            )
+        }
         return a
+    }
+
+    private fun compactSchema(s: JSONObject): JSONObject {
+        val props = s.optJSONObject("properties") ?: return s
+        val cp = JSONObject()
+
+        for (k in props.keys()) {
+            val p = props.optJSONObject(k) ?: continue
+            val type = p.optString("type", "string")
+            val d = p.optString("description").take(45)
+
+            if (d.isEmpty()) cp.put(k, o("type" to type))
+            else cp.put(k, o("type" to type, "description" to d))
+        }
+
+        return o(
+            "type" to "object",
+            "properties" to cp,
+            "required" to (s.optJSONArray("required") ?: JSONArray())
+        )
     }
 
     fun exec(name: String, args: JSONObject): String {

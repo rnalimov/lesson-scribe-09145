@@ -34,7 +34,7 @@ object Agent {
         sb.append("Сегодня ").append(Store.today()).append(", класс ").append(Store.cls).append(".\n\n")
         sb.append(rules()).append("\n\nДАННЫЕ:\n").append(pack(mode))
         val s = sb.toString()
-        return if (s.length > 26000) s.take(26000) + "\n…(обрезано)" else s
+        return if (s.length > 4500) s.take(3300) + "\n…(контекст сжат; детали бери инструментами)\n" + s.takeLast(1000) else s
     }
 
     private fun pack(mode: String): String {
@@ -104,7 +104,7 @@ object Agent {
         if (items.isNotEmpty() && items.last().optString("role") == "user" && items.last().optString("content") == userText)
             items.removeAt(items.size - 1)
         var size = items.sumOf { it.optString("content").length }
-        while (items.size > 12 || (size > 18000 && items.size > 2)) {
+        while (items.size > 8 || (size > 6000 && items.size > 2)) {
             val rm = items.removeAt(0); size -= rm.optString("content").length
         }
         for (m in items) msgs.put(m)
@@ -113,12 +113,46 @@ object Agent {
     }
 
     private fun jsonProtocol(): String {
-        val sb = StringBuilder("РЕЖИМ JSON: вызывай инструменты текстом. Отвечай СТРОГО одним JSON-объектом без пояснений.\n")
-        sb.append("{\"tool\":\"имя\",\"args\":{}} — если нужен инструмент; {\"answer\":\"текст\"} — если отвечаешь пользователю.\nИНСТРУМЕНТЫ:\n")
-        for (t in Tools.all.values) sb.append("- ").append(t.name).append(": ").append(t.desc)
-            .append(" параметры: ").append(t.params.optJSONObject("properties")?.toString() ?: "{}").append("\n")
-        sb.append(rules())
+        val sb = StringBuilder("РЕЖИМ JSON: отвечай СТРОГО одним JSON-объектом: {\"tool\":\"имя\",\"args\":{...}} или {\"answer\":\"текст\"}.\n")
+        sb.append("Инструменты (args только нужные, коротко):\n")
+
+        for (t in Tools.all.values) {
+            val props = t.params.optJSONObject("properties")
+            val req = t.params.optJSONArray("required")
+            val keys = ArrayList<String>()
+
+            if (props != null) {
+                for (k in props.keys()) keys.add(k)
+            }
+
+            sb.append("- ").append(t.name)
+
+            if (keys.isNotEmpty()) {
+                sb.append(": ").append(keys.joinToString(","))
+            }
+
+            if (req != null && req.length() > 0) {
+                val r = ArrayList<String>()
+                for (i in 0 until req.length()) r.add(req.optString(i))
+                sb.append(" (обязательно: ").append(r.joinToString(",")).append(")")
+            }
+
+            sb.append("\n")
+        }
+
+        sb.append("Правила: не выдумывай; действия только если пользователь явно попросил; максимум 6 шагов.")
         return sb.toString()
+    }
+
+    private fun shrinkSystem(msgs: JSONArray) {
+        val sys = msgs.optJSONObject(0)
+        if (sys != null && sys.optString("role") == "system") {
+            val c = sys.optString("content")
+            val keep = if (c.length > 2500) c.take(1200) + "\n…(контекст сжат из-за лимита; бери данные инструментами)\n" + c.takeLast(900) else c
+            sys.put("content", keep)
+        }
+
+        while (msgs.length() > 8) msgs.remove(1)
     }
 
     fun run(msgs: JSONArray, log: (String) -> Unit): Res {
@@ -129,11 +163,19 @@ object Agent {
             val msg: JSONObject = try { Groq.assistant(msgs, if (jsonMode) null else Tools.defs()) }
             catch (e: Exception) {
                 val m = e.message ?: ""
-                if (!jsonMode && (m.contains("tool", true) || m.contains("400") || m.contains("404"))) {
+                val rate = m.contains("429") || m.contains("rate limit", true) || m.contains("tokens per minute", true)
+
+                if (!jsonMode && (m.contains("tool", true) || m.contains("400") || m.contains("404") || rate)) {
                     jsonMode = true
+                    shrinkSystem(msgs)
                     msgs.put(JSONObject().put("role", "user").put("content", jsonProtocol()))
                     continue
                 }
+
+                if (rate) {
+                    return Res("Лимит Groq (429). Подожди минуту, сократи запрос или выбери другую модель в 🔑. Детали: " + m.take(160), null)
+                }
+
                 return Res("Ошибка модели: " + m.take(220), null)
             }
             val content = msg.optString("content")
@@ -169,6 +211,10 @@ object Agent {
                 }
                 val out = try { Tools.exec(name, args) } catch (e: Exception) { "Ошибка: " + (e.message ?: "") }
                 log("🔧 " + name + (if (args.length() > 0) " " + args.toString().take(140) else "") + " → " + out.length + " симв.")
+
+                // Навигационные команды не требуют второго запроса к модели.
+                if (name == "open_screen" || name == "refresh_schedule") return Res(out, null)
+
                 feed(msgs, c.optString("id"), out)
             }
         }
@@ -182,6 +228,9 @@ object Agent {
         val res = if (!approved) "Пользователь ОТКЛОНИЛ это действие. Не повторяй его и не ищи обходных путей."
                   else try { Tools.exec(name, args) } catch (e: Exception) { "Ошибка: " + (e.message ?: "") }
         log(if (approved) "✅ " + name + " — выполнено" else "⛔ " + name + " — отклонено")
+
+        if (approved && (name == "refresh_schedule" || name == "open_screen")) return Res(res, null)
+
         feed(a.messages, a.call.optString("id"), res)
         return run(a.messages, log)
     }

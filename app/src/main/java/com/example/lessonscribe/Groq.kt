@@ -151,12 +151,41 @@ object Groq {
     }
 
     private val badToolModels = HashSet<String>()
+    private val modelCooldown = HashMap<String, Long>()
+
+    private fun cooled(model: String): Boolean = (modelCooldown[model] ?: 0L) > System.currentTimeMillis()
+    private fun cool(model: String, ms: Long) { modelCooldown[model] = System.currentTimeMillis() + ms }
 
     fun toolModel(): String {
-        val avail = available().map { it.first }.filter { it !in badToolModels }
-        val pref = listOf("llama-3.3-70b-versatile", "gpt-oss-120b", "kimi-k2", "llama-4-maverick", "llama-4-scout", "qwen", "llama-3.1-8b")
-        for (p in pref) { val f = avail.firstOrNull { it.lowercase().contains(p) }; if (f != null) return f }
-        return if (avail.isNotEmpty()) avail[0] else Store.chatModel
+        val selected = Store.chatModel.trim()
+        val avail = available().map { it.first }
+        val usable = avail.filter { it !in badToolModels && !cooled(it) }
+
+        // Главное: если пользователь выбрал модель — идём через неё,
+        // если она не в cooldown и не помечена как битая для tools.
+        if (selected.isNotEmpty()) {
+            if (!badToolModels.contains(selected) && !cooled(selected)) return selected
+            // Если выбранная модель временно ограничена, но альтернатив нет — всё равно пробуем её.
+            if (usable.isEmpty()) return selected
+        }
+
+        // Fallback: не ставим gpt-oss-120b выше выбранных пользователем моделей.
+        val pref = listOf(
+            "llama-3.3-70b-versatile",
+            "llama-4-maverick",
+            "llama-4-scout",
+            "kimi-k2",
+            "qwen",
+            "gpt-oss-120b",
+            "llama-3.1-8b"
+        )
+
+        for (p in pref) {
+            val f = usable.firstOrNull { it.lowercase().contains(p) }
+            if (f != null) return f
+        }
+
+        return usable.firstOrNull() ?: selected.ifEmpty { "llama-3.3-70b-versatile" }
     }
 
     private fun postChatMsg(o: JSONObject): JSONObject {
@@ -180,20 +209,64 @@ object Groq {
     fun assistant(msgs: JSONArray, tools: JSONArray?): JSONObject {
         val useTools = tools != null && tools.length() > 0
         var attempt = 0
+        var rateAttempts = 0
+
         while (true) {
             val model = if (useTools) toolModel() else { ensureModel(); Store.chatModel }
-            val o = JSONObject().put("model", model).put("messages", msgs)
-                .put("temperature", 0.3).put("top_p", 0.9).put("max_completion_tokens", 1500)
-            if (useTools) { o.put("tools", tools); o.put("tool_choice", "auto") }
-            try { return postChatMsg(o) }
-            catch (e: Exception) {
+
+            val o = JSONObject()
+                .put("model", model)
+                .put("messages", msgs)
+                .put("temperature", 0.3)
+                .put("top_p", 0.9)
+                .put("max_completion_tokens", 900)
+
+            if (useTools) {
+                o.put("tools", tools)
+                o.put("tool_choice", "auto")
+            }
+
+            try {
+                return postChatMsg(o)
+            } catch (e: Exception) {
                 val m = e.message ?: ""
+
+                val rate =
+                    m.contains("429") ||
+                    m.contains("rate limit", true) ||
+                    m.contains("tokens per minute", true) ||
+                    m.contains("requests per minute", true)
+
+                if (rate) {
+                    cool(model, if (rateAttempts < 2) 25000 else 90000)
+                    rateAttempts++
+
+                    if (msgs.length() > 3) trimHistory(msgs)
+
+                    if (rateAttempts <= 4) {
+                        Thread.sleep(if (rateAttempts < 2) 4000L else 12000L)
+                        continue
+                    }
+
+                    // Если нативные tools не пролезают в лимит — отдаём управление Agent,
+                    // он переключится на компактный JSON-режим.
+                    if (useTools) throw RuntimeException("LLM HTTP 429: rate limit — tool fallback")
+
+                    throw e
+                }
+
                 if (useTools && attempt < 3 && (m.contains("tool", true) || m.contains("400") || m.contains("404"))) {
-                    badToolModels.add(model); attempt++; continue
+                    badToolModels.add(model)
+                    attempt++
+                    continue
                 }
+
                 if ((m.contains("413") || m.contains("context") || m.contains("reduce")) && attempt < 5 && msgs.length() > 3) {
-                    trimHistory(msgs); attempt++; continue
+                    trimHistory(msgs)
+                    attempt++
+                    continue
                 }
+
                 throw e
             }
         }
