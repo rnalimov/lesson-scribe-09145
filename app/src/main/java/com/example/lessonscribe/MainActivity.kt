@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         Store.init(this)
+        try { startForegroundService(Intent(this, MaxService::class.java)) } catch (e: Exception) {}
         val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
         requestPermissions(perms.toTypedArray(), 1)
@@ -84,7 +85,6 @@ class MainActivity : Activity() {
         addChip("▶") { RecordService.start(this, "BOOT") }
         addChip("⏹") { RecordService.start(this, "STOP") }
         addChip("🗓") { startActivity(Intent(this, ScheduleActivity::class.java)) }
-        addChip("👥") { startActivity(Intent(this, TeachersActivity::class.java)) }
         addChip("💬") { startActivity(Intent(this, MaxActivity::class.java)) }
         addChip("🧹") { Store.clearChat(); if (tab == 3) { load(Store.htmlChat(busy)); scrollChat() } }
         addChip("🔑") { settingsDialog() }
@@ -156,7 +156,7 @@ class MainActivity : Activity() {
             1 -> load(Store.htmlDays())
             2 -> buildRecords()
             3 -> {
-                val opts = mutableListOf("Все дни", "Учителя", "MAX"); opts.addAll(Store.days())
+                val opts = mutableListOf("Все дни", "MAX"); opts.addAll(Store.days())
                 ctxSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
                 load(Store.htmlChat(busy)); scrollChat()
             }
@@ -252,7 +252,7 @@ class MainActivity : Activity() {
         Store.appendChat("user", msg)
         load(Store.htmlChat(busy)); scrollChat()
         val pos = ctxSpinner.selectedItemPosition
-        val day = when (pos) { 0 -> "all"; 1 -> "teachers"; 2 -> "max"; else -> ctxSpinner.selectedItem.toString() }
+        val day = when (pos) { 0 -> "all"; 1 -> "max"; else -> ctxSpinner.selectedItem.toString() }
         Thread {
             var reply = ""
             try {
@@ -269,7 +269,6 @@ class MainActivity : Activity() {
     }
 
     private fun buildContext(day: String): String {
-        if (day == "teachers") return Store.teacherContext().take(26000)
         if (day == "max") return Store.maxContext().take(26000)
         val sb = StringBuilder()
         sb.append(scheduleText(if (day == "all") Store.today() else day))
@@ -324,7 +323,8 @@ class MainActivity : Activity() {
         val eq = EditText(this).apply { hint = "Название чата MAX (пусто = по классу)"; setText(Store.maxQuery) }
         val es = EditText(this).apply { hint = "Ссылка расписания (nikasoft .html)"; setText(Store.URL) }
         val cb = android.widget.CheckBox(this).apply { text = "Debug-режим (force-кнопки)"; isChecked = Store.debug }
-        lay.addView(ek); lay.addView(ec); lay.addView(em); lay.addView(ep); lay.addView(eu); lay.addView(eq); lay.addView(es); lay.addView(cb)
+        val ch = android.widget.CheckBox(this).apply { text = "Чатовый помощник (отвечать в Max)"; isChecked = Store.chatHelper }
+        lay.addView(ek); lay.addView(ec); lay.addView(em); lay.addView(ep); lay.addView(eu); lay.addView(eq); lay.addView(es); lay.addView(cb); lay.addView(ch)
         scroll.addView(lay)
         AlertDialog.Builder(this).setTitle("Настройки").setView(scroll)
             .setPositiveButton("OK") { _, _ ->
@@ -336,6 +336,7 @@ class MainActivity : Activity() {
                 Store.maxQuery = eq.text.toString().trim()
                 Store.URL = es.text.toString().trim().ifEmpty { "https://raspisanie.nikasoft.ru/63506790.html" }
                 Store.debug = cb.isChecked
+                Store.chatHelper = ch.isChecked
             }.setNegativeButton("Отмена", null).show()
     }
 
