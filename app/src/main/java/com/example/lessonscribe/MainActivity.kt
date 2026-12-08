@@ -52,12 +52,12 @@ class MainActivity : Activity() {
         "▶" to R.drawable.ic_play, "⏹" to R.drawable.ic_stop, "🗓" to R.drawable.ic_calendar,
         "👥" to R.drawable.ic_people, "💬" to R.drawable.ic_chat, "🧹" to R.drawable.ic_delete,
         "🔑" to R.drawable.ic_key, "🔋" to R.drawable.ic_battery, "⏺40" to R.drawable.ic_record,
-        "⏹F" to R.drawable.ic_stop, "➤" to R.drawable.ic_send)
+        "⏹F" to R.drawable.ic_stop, "➤" to R.drawable.ic_send, "🧪" to R.drawable.ic_record)
 
     private fun chip(t: String, f: () -> Unit): Button = Button(this).apply {
         val r = ICONS[t]
-        if (r != null) setCompoundDrawablesWithIntrinsicBounds(r, 0, 0, 0)
-        text = ""; textSize = 13f; setTextColor(Color.parseColor("#e6edf3"))
+        if (r != null) { setCompoundDrawablesWithIntrinsicBounds(r, 0, 0, 0); text = "" } else { text = t }
+        textSize = 13f; setTextColor(Color.parseColor("#e6edf3"))
         contentDescription = t
         background = bg("#1a2130", 26f); setPadding(26, 14, 26, 14)
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
@@ -229,14 +229,16 @@ class MainActivity : Activity() {
     private fun togglePlay(id: String, file: File, btn: Button) {
         if (playingId == id) { stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0); return }
         stopPlay()
-        if (!file.exists()) { btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0); return }
+        if (!file.exists()) { Toast.makeText(this, "Файл фрагмента не найден", Toast.LENGTH_SHORT).show(); return }
         try {
-            player = MediaPlayer().apply {
-                setDataSource(file.absolutePath); prepare(); start()
-                setOnCompletionListener { stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0) }
-            }
-            playingId = id; btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_pause, 0, 0, 0)
-        } catch (e: Exception) { stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0) }
+            val mp = MediaPlayer()
+            mp.setDataSource(file.absolutePath)
+            mp.setOnPreparedListener { it.start(); playingId = id; btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_pause, 0, 0, 0) }
+            mp.setOnCompletionListener { stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0) }
+            mp.setOnErrorListener { _, _, _ -> stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0); true }
+            mp.prepareAsync()
+            player = mp
+        } catch (e: Exception) { Toast.makeText(this, "Не удалось открыть: " + (e.message ?: "").take(60), Toast.LENGTH_SHORT).show(); stopPlay() }
     }
 
     private fun stopPlay() {
