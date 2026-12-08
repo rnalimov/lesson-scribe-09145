@@ -6,23 +6,24 @@ import java.util.concurrent.TimeUnit
 
 object DfNet {
     private var loaded = false
+    private var failed = false
     private var bin: File? = null
     private var modelDir: File? = null
-    private var failed = false
 
     fun init(ctx: Context) {
         try {
             val nl = File(ctx.applicationInfo.nativeLibraryDir, "libdfnet.so")
             if (!nl.exists()) { loaded = false; return }
-            val md = File(ctx.filesDir, "dfmodel")
+            if (!nl.canExecute()) nl.setExecutable(true)
             val has = (ctx.assets.list("dfmodel") ?: emptyArray()).isNotEmpty()
             if (!has) { loaded = false; return }
+            val md = File(ctx.filesDir, "dfmodel")
             if (!md.exists()) copyAssets(ctx, "dfmodel", md)
-            bin = nl; modelDir = md; loaded = true
+            bin = nl; modelDir = md; loaded = true; failed = false
         } catch (e: Exception) { loaded = false }
     }
 
-    fun available(): Boolean = loaded
+    fun available(): Boolean = loaded && !failed
 
     private fun copyAssets(ctx: Context, path: String, dst: File) {
         val list = ctx.assets.list(path) ?: return
@@ -40,6 +41,7 @@ object DfNet {
         val b = bin ?: return null
         val md = modelDir ?: return null
         val outDir = File(src.parentFile, "df"); outDir.mkdirs()
+        outDir.listFiles()?.forEach { it.delete() }
         val variants = listOf(
             listOf(b.absolutePath, "--model-base-dir", md.absolutePath, src.absolutePath, "-o", outDir.absolutePath),
             listOf(b.absolutePath, "-m", md.absolutePath, src.absolutePath, "-o", outDir.absolutePath),
@@ -47,9 +49,13 @@ object DfNet {
         )
         for (cmd in variants) {
             try {
-                val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
-                val done = p.waitFor(60, TimeUnit.SECONDS)
-                if (!done || p.exitValue() != 0) { p.destroyForcibly(); continue }
+                val p = ProcessBuilder(cmd)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start()
+                val done = p.waitFor(30, TimeUnit.SECONDS)
+                if (!done) { p.destroyForcibly(); continue }
+                if (p.exitValue() != 0) continue
                 val produced = outDir.listFiles()?.firstOrNull { it.name.endsWith(".wav") && it.length() > 1000 }
                 if (produced != null) return produced
             } catch (e: Exception) { continue }
