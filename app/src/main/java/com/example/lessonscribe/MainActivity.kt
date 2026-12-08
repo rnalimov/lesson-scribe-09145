@@ -395,18 +395,26 @@ class MainActivity : Activity() {
         if (cd != null) for (k in 0 until cd.itemCount) uris.add(cd.getItemAt(k).uri)
         if (uris.isEmpty()) return
         Thread {
-            for (u in uris) {
-                runOnUiThread { statusTv.text = "читаю файл…" }
-                val r = try { Docs.extract(this, u) { s -> runOnUiThread { statusTv.text = s } } }
-                        catch (e: Exception) { Docs.Res("файл", "", e.message ?: "ошибка") }
-                if (r.text.isNotEmpty()) {
-                    Store.addAttachment(r.name, r.note, r.text)
-                    Store.appendChat("tool", "📎 " + r.name + " — " + r.text.length + " симв. (" + r.note + ")")
-                } else Store.appendChat("tool", "📎 " + r.name + " — не прочитан: " + r.note)
+            try {
+                for (u in uris) {
+                    runOnUiThread { statusTv.text = "читаю файл…" }
+                    val r = try { Docs.extract(this, u) { s -> runOnUiThread { statusTv.text = s } } }
+                            catch (e: Throwable) { Docs.Res("файл", "", e.toString().take(200)) }
+                    if (r.text.isNotEmpty()) {
+                        Store.addAttachment(r.name, r.note, r.text)
+                        Store.appendChat("tool", "📎 " + r.name + " — " + r.text.length + " симв. (" + r.note + ")")
+                    } else Store.appendChat("tool", "📎 " + r.name + " — не прочитан: " + r.note)
+                    runOnUiThread {
+                        statusTv.text = statusLine()
+                        buildAttachRow()
+                        if (tab == 3) { load(Store.htmlChat(busy)); scrollChat() }
+                    }
+                }
+            } catch (e: Throwable) {
+                Store.appendChat("tool", "⛔ сбой чтения файла: " + e.toString().take(300))
                 runOnUiThread {
                     statusTv.text = statusLine()
-                    buildAttachRow()
-                    if (tab == 3) { load(Store.htmlChat(busy)); scrollChat() }
+                    if (tab == 3) { load(Store.htmlChat(false)); scrollChat() }
                 }
             }
         }.start()

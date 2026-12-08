@@ -33,7 +33,7 @@ object Docs {
         val name = displayName(c, uri)
         val mime = (c.contentResolver.getType(uri) ?: "").lowercase()
         val low = name.lowercase()
-        val bytes = try { c.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0) } catch (e: Exception) { ByteArray(0) }
+        val bytes = try { c.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0) } catch (e: Throwable) { ByteArray(0) }
         if (bytes.isEmpty()) return Res(name, "", "файл пуст или недоступен")
         if (bytes.size > 25 * 1024 * 1024) return Res(name, "", "файл больше 25 МБ")
         return try {
@@ -46,15 +46,15 @@ object Docs {
                 mime.startsWith("text/") || low.endsWith(".txt") || low.endsWith(".md") || low.endsWith(".csv") -> Res(name, String(bytes, Charsets.UTF_8).trim(), "текст")
                 else -> Res(name, "", "формат не поддерживается ($mime)")
             }
-        } catch (e: Exception) { Res(name, "", "ошибка чтения: " + (e.message ?: e.javaClass.simpleName)) }
+        } catch (e: Throwable) { Res(name, "", "ошибка чтения: " + e.toString().take(200)) }
     }
 
     private fun pdf(c: Context, uri: Uri, bytes: ByteArray, name: String, log: (String) -> Unit): Res {
         var text = ""
         try {
             val doc = PDDocument.load(bytes)
-            try { val st = PDFTextStripper(); st.sortByPosition = true; text = st.getText(doc) } finally { try { doc.close() } catch (_: Exception) {} }
-        } catch (e: Exception) { log("PDF: " + (e.message ?: e.javaClass.simpleName)) }
+            try { val st = PDFTextStripper(); st.sortByPosition = true; text = st.getText(doc) } finally { try { doc.close() } catch (_: Throwable) {} }
+        } catch (e: Throwable) { log("PDF: " + e.toString().take(160)) }
         if (text.trim().length >= 40) return Res(name, text.trim(), "PDF, текстовый слой")
         log("PDF без текста — распознаю страницы…")
         val sb = StringBuilder()
@@ -78,8 +78,8 @@ object Docs {
                 }
                 r.close()
             }
-        } catch (e: Exception) { log("PDF OCR: " + (e.message ?: e.javaClass.simpleName)) }
-        finally { try { pfd?.close() } catch (_: Exception) {} }
+        } catch (e: Throwable) { log("PDF OCR: " + e.toString().take(160)) }
+        finally { try { pfd?.close() } catch (_: Throwable) {} }
         return Res(name, sb.toString().trim(), "PDF, OCR")
     }
 

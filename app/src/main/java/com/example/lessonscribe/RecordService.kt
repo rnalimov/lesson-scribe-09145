@@ -222,6 +222,7 @@ class RecordService : Service() {
         var text = ""
         try {
             val prepared = AudioUtil.to16k(keep)
+            if (prepared.length() > 24L * 1024 * 1024) throw RuntimeException("сегмент ${prepared.length() / 1048576} МиБ > лимита Groq 25 МиБ")
             text = Groq.stt(prepared)
             if (prepared != keep) try { prepared.delete() } catch (e: Exception) {}
         } catch (e: Exception) {

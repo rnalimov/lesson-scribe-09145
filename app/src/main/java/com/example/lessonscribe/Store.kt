@@ -10,7 +10,10 @@ import java.util.Locale
 
 object Store {
     lateinit var app: Context
-    fun init(c: Context) { app = c.applicationContext }
+    fun init(c: Context) {
+        app = c.applicationContext
+        try { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(app) } catch (_: Throwable) { }
+    }
     var URL: String
         get() = prefs.getString("schedurl", "https://raspisanie.nikasoft.ru/63506790.html")
             ?: "https://raspisanie.nikasoft.ru/63506790.html"

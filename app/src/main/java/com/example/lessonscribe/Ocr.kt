@@ -47,12 +47,12 @@ object Ocr {
 
     fun recognize(bmp: Bitmap, log: (String) -> Unit): String {
         if (!ensureData(log)) return ""
-        val api = TessBaseAPI()
+        val api = try { TessBaseAPI() } catch (e: Throwable) { log("OCR init: " + e.toString().take(160)); return "" }
         return try {
             if (!api.init(dataDir().absolutePath, LANGS)) { log("OCR: модель не инициализируется"); "" }
             else { api.setImage(prepare(bmp)); (api.getUTF8Text() ?: "").trim() }
-        } catch (e: Exception) { log("OCR: " + (e.message ?: e.javaClass.simpleName)); "" }
-        finally { try { api.recycle() } catch (_: Exception) {} }
+        } catch (e: Throwable) { log("OCR: " + e.toString().take(160)); "" }
+        finally { try { api.recycle() } catch (_: Throwable) {} }
     }
 
     private fun prepare(b: Bitmap): Bitmap {
