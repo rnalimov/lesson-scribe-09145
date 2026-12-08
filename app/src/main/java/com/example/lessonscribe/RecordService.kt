@@ -16,6 +16,7 @@ import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
+import java.util.concurrent.Executors
 
 class RecordService : Service() {
     companion object {
@@ -26,12 +27,14 @@ class RecordService : Service() {
         }
     }
     private val h = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r).apply { isDaemon = true; name = "lessonscribe-worker" } }
     private var recorder: Recorder? = null
     private var recThread: Thread? = null
     private var wake: PowerManager.WakeLock? = null
     private var curIdx = -1
     private val pendingForce = ArrayList<JSONObject>()
     @Volatile private var alive = true
+    @Volatile private var processing = false
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -70,8 +73,16 @@ class RecordService : Service() {
     }
 
     private fun boot() {
-        say("готов. Нажми 🗓 для расписания")
-        scheduleAlarms()
+        try {
+            say("обновляю расписание…")
+            Fetcher(WebViewHack.create(this)) { lessons, _ ->
+                if (lessons != null) {
+                    Store.savePlan(Store.today(), lessons)
+                    scheduleAlarms()
+                    say("готов")
+                }
+            }.start()
+        } catch (e: Exception) { say("ошибка: ${e.message ?: "boot"}") }
     }
 
     private fun scheduleAlarms() {
@@ -160,9 +171,17 @@ class RecordService : Service() {
     private val tick = object : Runnable {
         override fun run() {
             if (!alive) return
-            try { checkQueue() } catch (e: Exception) { say("ошибка: ${e.message ?: "queue"}") }
+            // Только лёгкие проверки в главном потоке
             try { checkSummaries() } catch (e: Exception) {}
             try { updateLiveStatus() } catch (e: Exception) {}
+            // Тяжёлая работа в рабочем потоке
+            if (!processing) {
+                processing = true
+                worker.execute {
+                    try { checkQueue() } catch (e: Exception) { say("ошибка: ${e.message ?: "queue"}") }
+                    processing = false
+                }
+            }
             h.postDelayed(this, 3000)
         }
     }
@@ -244,11 +263,8 @@ class RecordService : Service() {
                     .put("assignedDay", day))
                 continue
             }
-            val obj = summarize(txt, o.optString("subject"), day)
-            obj.put("subject", o.optString("subject"))
-                .put("start", o.optString("start")).put("end", o.optString("end"))
-                .put("assignedDay", day)
-            Store.saveLesson(day, i, obj)
+            // Суммаризация в рабочем потоке
+            worker.execute { summarize(day, i, txt, o) }
         }
         // force-уроки
         val fit = pendingForce.iterator()
@@ -258,14 +274,26 @@ class RecordService : Service() {
             val fbusy = queuedForFn(day, fn) || (curIdx == fn && recThread?.isAlive == true)
             if (now < pf.optLong("endMillis") || fbusy) continue
             val ftext = try { Store.txt(day, fn).readText() } catch (e: Exception) { "" }
-            val fobj = if (ftext.length < 80) JSONObject().put("summary", "Речь не распознана (тишина).")
-                       else summarize(ftext, pf.optString("subject"), day)
-            fobj.put("subject", pf.optString("subject")).put("start", pf.optString("start"))
-                .put("end", pf.optString("end")).put("assignedDay", day)
-            Store.saveLesson(day, fn, fobj)
+            worker.execute { summarizeForce(pf, ftext) }
             fit.remove()
-            say("force-сводка готова (#$fn)")
         }
+    }
+
+    private fun summarize(day: String, i: Int, txt: String, o: JSONObject) {
+        val obj = summarizeText(txt, o.optString("subject"), day)
+        obj.put("subject", o.optString("subject"))
+            .put("start", o.optString("start")).put("end", o.optString("end"))
+            .put("assignedDay", day)
+        Store.saveLesson(day, i, obj)
+    }
+
+    private fun summarizeForce(pf: JSONObject, ftext: String) {
+        val fobj = if (ftext.length < 80) JSONObject().put("summary", "Речь не распознана (тишина).")
+                   else summarizeText(ftext, pf.optString("subject"), Store.today())
+        fobj.put("subject", pf.optString("subject")).put("start", pf.optString("start"))
+            .put("end", pf.optString("end")).put("assignedDay", Store.today())
+        Store.saveLesson(Store.today(), pf.optInt("idx"), fobj)
+        say("force-сводка готова (#${pf.optInt("idx")})")
     }
 
     private fun queuedForFn(day: String, fn: Int): Boolean {
@@ -273,7 +301,7 @@ class RecordService : Service() {
         return qs.any { it.name.startsWith("${day}_${fn}_") }
     }
 
-    private fun summarize(text: String, subject: String, day: String): JSONObject {
+    private fun summarizeText(text: String, subject: String, day: String): JSONObject {
         val prompt = """Ты конспектируешь урок "$subject" (${SimpleDateFormat("dd.MM", Locale.US).format(Date())}).
 Извлеки из расшифровки:
 - summary: краткое содержание 2-4 предложениями
@@ -299,6 +327,7 @@ $text"""
     private fun shutdown() {
         alive = false
         h.removeCallbacksAndMessages(null)
+        worker.shutdown()
         stopLesson()
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (e: Exception) {}
     }
