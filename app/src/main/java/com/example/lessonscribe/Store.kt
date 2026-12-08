@@ -255,6 +255,16 @@ object Store {
     // ---------- MAX ----------
     private fun maxFile() = File(app.filesDir, "max.json")
     fun loadMax(): JSONArray = try { JSONArray(maxFile().readText()) } catch (e: Exception) { JSONArray() }
+    var chatHelper: Boolean
+        get() = prefs.getBoolean("chathelper", false)
+        set(v) { prefs.edit().putBoolean("chathelper", v).apply() }
+    var lastMaxDay: String
+        get() = prefs.getString("lastmaxday", "") ?: ""
+        set(v) { prefs.edit().putString("lastmaxday", v).apply() }
+    var answered: String
+        get() = prefs.getString("answered", "") ?: ""
+        set(v) { prefs.edit().putString("answered", v).apply() }
+    @Synchronized fun replaceMax(arr: JSONArray) { maxFile().writeText(arr.toString()) }
     @Synchronized fun appendMax(arr: JSONArray) {
         val cur = loadMax()
         for (i in 0 until arr.length()) cur.put(arr.getJSONObject(i))
