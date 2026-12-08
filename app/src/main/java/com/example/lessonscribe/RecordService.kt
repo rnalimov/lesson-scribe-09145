@@ -73,16 +73,8 @@ class RecordService : Service() {
     }
 
     private fun boot() {
-        try {
-            say("обновляю расписание…")
-            Fetcher(WebViewHack.create(this)) { lessons, _ ->
-                if (lessons != null) {
-                    Store.savePlan(Store.today(), lessons)
-                    scheduleAlarms()
-                    say("готов")
-                }
-            }.start()
-        } catch (e: Exception) { say("ошибка: ${e.message ?: "boot"}") }
+        say("готов. 🗓 — расписание")
+        scheduleAlarms()
     }
 
     private fun scheduleAlarms() {
