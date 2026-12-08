@@ -32,7 +32,6 @@ class RecordService : Service() {
     private var recThread: Thread? = null
     private var wake: PowerManager.WakeLock? = null
     private var curIdx = -1
-    private val pendingForce = ArrayList<JSONObject>()
     @Volatile private var alive = true
     @Volatile private var processing = false
 
@@ -103,7 +102,7 @@ class RecordService : Service() {
         if (recorder != null) return
         curIdx = idx
         val day = Store.today()
-        val r = Recorder(day, idx); recorder = r
+        val r = Recorder(day, idx, "lesson"); recorder = r
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lessonscribe:rec")
         wake?.acquire(60 * 60 * 1000)
         recThread = Thread { r.run() }.apply { isDaemon = true; start() }
@@ -113,18 +112,16 @@ class RecordService : Service() {
     private fun startForce(mins: Int) {
         stopLesson()
         val day = Store.today()
-        var n = 90
-        val existing = Store.sum(day)?.optJSONObject("lessons") ?: JSONObject()
-        while (existing.has(n.toString())) n++
+        val n = Store.allocIdx(day, 90)
         curIdx = n
-        val r = Recorder(day, n); recorder = r
+        val r = Recorder(day, n, "force"); recorder = r
         val startM = System.currentTimeMillis()
         val endM = startM + mins * 60_000L
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lessonscribe:force")
         wake?.acquire((endM - startM) + 120_000)
         recThread = Thread { r.run() }.apply { isDaemon = true; start() }
-        pendingForce.add(JSONObject().put("idx", n).put("subject", "Вне расписания (force)")
-            .put("start", fmtHM(startM)).put("end", fmtHM(endM)).put("endMillis", endM))
+        Store.addPending(JSONObject().put("day", day).put("idx", n).put("kind", "force")
+            .put("subject", "Вне расписания").put("start", fmtHM(startM)).put("end", fmtHM(endM)).put("endMillis", endM))
         say("force-запись $mins мин (урок #$n)")
         h.postDelayed({ if (curIdx == n) stopLesson() }, mins * 60_000L)
     }
@@ -132,11 +129,9 @@ class RecordService : Service() {
     private fun startTest10() {
         stopLesson()
         val day = Store.today()
-        var n = 990
-        val existing = Store.sum(day)?.optJSONObject("lessons") ?: JSONObject()
-        while (existing.has(n.toString())) n++
+        val n = Store.allocIdx(day, 990)
         curIdx = n
-        val r = Recorder(day, n); recorder = r
+        val r = Recorder(day, n, "test"); recorder = r
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lessonscribe:test")
         wake?.acquire(30_000)
         recThread = Thread { r.run() }.apply { isDaemon = true; start() }
@@ -216,7 +211,8 @@ class RecordService : Service() {
 
         Store.addFrag(JSONObject().put("id", id).put("day", parts[0])
             .put("idx", parts[1].toIntOrNull() ?: 0).put("start", startMs).put("dur", durSec)
-            .put("status", "расшифровка").put("pct", pct).put("text", "").put("file", fragFile.name))
+            .put("status", "расшифровка").put("pct", pct).put("text", "").put("file", fragFile.name)
+            .put("kind", Store.lessonKind(parts[0], parts[1].toIntOrNull() ?: 0)))
         // Запись уже создал Recorder (с пустым "file"), а addFrag существующие id не перезаписывает.
         // Проставляем имя файла явно — иначе плеер получает путь к папке frag/ и падает.
         try { Store.updateFrag(id, "file", fragFile.name, "pct", pct, "status", "расшифровка") } catch (e: Exception) {}
@@ -265,16 +261,17 @@ class RecordService : Service() {
             // Суммаризация в рабочем потоке
             worker.execute { summarize(day, i, txt, o) }
         }
-        // force-уроки
-        val fit = pendingForce.iterator()
-        while (fit.hasNext()) {
-            val pf = fit.next()
+        // записи вне расписания (переживают перезапуск сервиса)
+        val pe = Store.loadPending()
+        for (i in 0 until pe.length()) {
+            val pf = pe.optJSONObject(i) ?: continue
+            val pd = pf.optString("day").ifEmpty { day }
             val fn = pf.optInt("idx")
-            val fbusy = queuedForFn(day, fn) || (curIdx == fn && recThread?.isAlive == true)
+            val fbusy = queuedForFn(pd, fn) || (curIdx == fn && recThread?.isAlive == true)
             if (now < pf.optLong("endMillis") || fbusy) continue
-            val ftext = try { Store.txt(day, fn).readText() } catch (e: Exception) { "" }
+            val ftext = try { Store.txt(pd, fn).readText() } catch (e: Exception) { "" }
+            Store.removePending(pd, fn)
             worker.execute { summarizeForce(pf, ftext) }
-            fit.remove()
         }
     }
 
@@ -287,12 +284,13 @@ class RecordService : Service() {
     }
 
     private fun summarizeForce(pf: JSONObject, ftext: String) {
+        val pd = pf.optString("day").ifEmpty { Store.today() }
         val fobj = if (ftext.length < 80) JSONObject().put("summary", "Речь не распознана (тишина).")
-                   else summarizeText(ftext, pf.optString("subject"), Store.today())
+                   else summarizeText(ftext, pf.optString("subject"), pd)
         fobj.put("subject", pf.optString("subject")).put("start", pf.optString("start"))
-            .put("end", pf.optString("end")).put("assignedDay", Store.today())
-        Store.saveLesson(Store.today(), pf.optInt("idx"), fobj)
-        say("force-сводка готова (#${pf.optInt("idx")})")
+            .put("end", pf.optString("end")).put("assignedDay", pd).put("kind", pf.optString("kind").ifEmpty { "force" })
+        Store.saveLesson(pd, pf.optInt("idx"), fobj)
+        say("сводка вне расписания готова (#${pf.optInt("idx")})")
     }
 
     private fun queuedForFn(day: String, fn: Int): Boolean {

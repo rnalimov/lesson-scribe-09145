@@ -193,6 +193,59 @@ object Store {
         }
     }
 
+    // ---------- слоты записей (уникальные номера) ----------
+    private fun slotsFile(day: String) = File(dir("slots"), "$day.json")
+    fun slots(day: String): JSONArray = try { JSONArray(slotsFile(day).readText()) } catch (e: Exception) { JSONArray() }
+    fun usedIdx(day: String): HashSet<Int> {
+        val s = HashSet<Int>()
+        val sl = slots(day); for (i in 0 until sl.length()) s.add(sl.optInt(i))
+        val ls = sum(day)?.optJSONObject("lessons")
+        if (ls != null) for (k in ls.keys()) k.toIntOrNull()?.let { s.add(it) }
+        val fr = frags()
+        for (i in 0 until fr.length()) { val o = fr.optJSONObject(i) ?: continue; if (o.optString("day") == day) s.add(o.optInt("idx")) }
+        for (d in listOf("queue", "frag")) dir(d).listFiles()?.forEach { f ->
+            val p = f.nameWithoutExtension.split("_"); if (p.size >= 3 && p[0] == day) p[1].toIntOrNull()?.let { s.add(it) } }
+        dir("txt").listFiles()?.forEach { f ->
+            val p = f.nameWithoutExtension.split("_"); if (p.size >= 2 && p[0] == day) p[1].toIntOrNull()?.let { s.add(it) } }
+        val pe = loadPending()
+        for (i in 0 until pe.length()) { val o = pe.optJSONObject(i) ?: continue; if (o.optString("day") == day) s.add(o.optInt("idx")) }
+        return s
+    }
+    @Synchronized fun allocIdx(day: String, base: Int): Int {
+        val used = usedIdx(day); var n = base
+        while (used.contains(n)) n++
+        val sl = slots(day); sl.put(n); slotsFile(day).writeText(sl.toString())
+        return n
+    }
+
+    // ---------- отложенные сводки вне расписания ----------
+    private fun pendingFile() = File(app.filesDir, "pending.json")
+    fun loadPending(): JSONArray = try { JSONArray(pendingFile().readText()) } catch (e: Exception) { JSONArray() }
+    @Synchronized fun savePending(a: JSONArray) { pendingFile().writeText(a.toString()) }
+    @Synchronized fun addPending(o: JSONObject) { val a = loadPending(); a.put(o); savePending(a) }
+    @Synchronized fun removePending(day: String, idx: Int) {
+        val a = loadPending(); val out = JSONArray()
+        for (i in 0 until a.length()) { val o = a.optJSONObject(i) ?: continue
+            if (o.optString("day") == day && o.optInt("idx") == idx) continue
+            out.put(o) }
+        savePending(out)
+    }
+    fun lessonTitle(day: String, idx: Int): String {
+        plan(day)?.optJSONObject(idx)?.optString("subject")?.let { if (it.isNotEmpty()) return it }
+        sum(day)?.optJSONObject("lessons")?.optJSONObject(idx.toString())?.optString("subject")?.let { if (it.isNotEmpty()) return it }
+        val pe = loadPending()
+        for (i in 0 until pe.length()) { val o = pe.optJSONObject(i) ?: continue
+            if (o.optString("day") == day && o.optInt("idx") == idx) return o.optString("subject") }
+        return ""
+    }
+    fun lessonKind(day: String, idx: Int): String {
+        sum(day)?.optJSONObject("lessons")?.optJSONObject(idx.toString())?.optString("kind")?.let { if (it.isNotEmpty()) return it }
+        val pe = loadPending()
+        for (i in 0 until pe.length()) { val o = pe.optJSONObject(i) ?: continue
+            if (o.optString("day") == day && o.optInt("idx") == idx) return o.optString("kind") }
+        return if (idx >= 990) "test" else if (idx >= 90) "force" else "lesson"
+    }
+
     // ---------- учителя ----------
     private fun tFile(n: String) = File(dir("teachers"), n)
     fun teachersWeek(): JSONObject? = try { JSONObject(tFile("week.json").readText()) } catch (e: Exception) { null }

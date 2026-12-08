@@ -197,7 +197,11 @@ class MainActivity : Activity() {
         }
         row1.addView(TextView(this).apply { text = st; textSize = 11f; setTextColor(Color.parseColor(stColor)); background = bg(stBg, 14f); setPadding(18, 8, 18, 8) })
         card.addView(row1)
-        val meta = StringBuilder().append(o.optString("day")).append(" · урок ").append(o.optInt("idx"))
+        val fday = o.optString("day"); val fidx = o.optInt("idx")
+        val kind = o.optString("kind").ifEmpty { Store.lessonKind(fday, fidx) }
+        val kindTitle = when (kind) { "test" -> "тест 10с"; "force" -> "вне расписания"; else -> "урок" }
+        val meta = StringBuilder().append(fday).append(" · ").append(kindTitle).append(" #").append(fidx)
+        if (kind == "lesson") { val sj = Store.lessonTitle(fday, fidx); if (sj.isNotEmpty()) meta.append(" · ").append(sj) }
         val dur = o.optInt("dur"); if (dur > 0) meta.append(" · ").append(dur).append("с")
         if (pct > 0) meta.append(" · шумодав ").append(pct).append("%")
         card.addView(TextView(this).apply { text = meta.toString(); textSize = 12f; setTextColor(Color.parseColor("#8b949e")); setPadding(0, 8, 0, 0) })

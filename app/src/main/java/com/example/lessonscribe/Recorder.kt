@@ -13,7 +13,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sqrt
 
-class Recorder(val day: String, val idx: Int) {
+class Recorder(val day: String, val idx: Int, val kind: String = "lesson") {
     @Volatile var stop = false
     private val sr = 48000
     private val frame = 1440             // 30 мс кадр
@@ -57,7 +57,7 @@ class Recorder(val day: String, val idx: Int) {
             writeWav(File(Store.queue(), "${day}_${idx}_${segStart}.wav"), seg)
             Store.addFrag(JSONObject().put("id", "${day}_${idx}_${segStart}").put("day", day)
                 .put("idx", idx).put("start", segStart).put("dur", Math.round(dur).toInt())
-                .put("status", "шумоподавление").put("pct", 0).put("text", "").put("file", ""))
+                .put("status", "шумоподавление").put("pct", 0).put("text", "").put("file", "").put("kind", kind))
             seg.clear()
         }
 
