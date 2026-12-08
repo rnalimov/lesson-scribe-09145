@@ -246,6 +246,76 @@ object Store {
         return if (idx >= 990) "test" else if (idx >= 90) "force" else "lesson"
     }
 
+    // ---------- вложения чата ----------
+    private fun attFile() = File(app.filesDir, "att.json")
+    fun attDir(): File = dir("att")
+    fun attachments(): JSONArray = try { JSONArray(attFile().readText()) } catch (e: Exception) { JSONArray() }
+    fun attText(file: String): String = try { File(attDir(), file).readText() } catch (e: Exception) { "" }
+    @Synchronized fun addAttachment(name: String, note: String, text: String) {
+        val safe = name.replace(Regex("[^A-Za-zА-Яа-яЁё0-9._-]"), "_").take(70) + ".txt"
+        File(attDir(), safe).writeText(text)
+        val a = attachments(); val out = JSONArray()
+        for (i in 0 until a.length()) { val o = a.optJSONObject(i) ?: continue; if (o.optString("file") != safe) out.put(o) }
+        out.put(JSONObject().put("name", name).put("file", safe).put("chars", text.length).put("note", note).put("ts", System.currentTimeMillis()))
+        attFile().writeText(out.toString())
+    }
+    @Synchronized fun removeAttachment(file: String) {
+        val a = attachments(); val out = JSONArray()
+        for (i in 0 until a.length()) { val o = a.optJSONObject(i) ?: continue; if (o.optString("file") != file) out.put(o) }
+        attFile().writeText(out.toString())
+        try { File(attDir(), file).delete() } catch (e: Exception) {}
+    }
+
+    // ---------- очередь отправки в MAX ----------
+    private fun outboxFile() = File(app.filesDir, "max_outbox.json")
+    fun outbox(): JSONArray = try { JSONArray(outboxFile().readText()) } catch (e: Exception) { JSONArray() }
+    @Synchronized fun queueMax(text: String): Boolean {
+        val a = outbox(); if (a.length() >= 5) return false
+        a.put(JSONObject().put("id", System.currentTimeMillis().toString()).put("text", text).put("ts", System.currentTimeMillis()))
+        outboxFile().writeText(a.toString()); return true
+    }
+    @Synchronized fun dropOutbox(id: String) {
+        val a = outbox(); val out = JSONArray()
+        for (i in 0 until a.length()) { val o = a.optJSONObject(i) ?: continue; if (o.optString("id") != id) out.put(o) }
+        outboxFile().writeText(out.toString())
+    }
+    fun canSendMax(): Boolean {
+        val now = System.currentTimeMillis()
+        val a = try { JSONArray(prefs.getString("maxsent", "[]") ?: "[]") } catch (e: Exception) { JSONArray() }
+        var n = 0
+        for (i in 0 until a.length()) if (now - a.optLong(i) < 3600000) n++
+        return n < 5
+    }
+    @Synchronized fun markMaxSent() {
+        val now = System.currentTimeMillis()
+        val a = try { JSONArray(prefs.getString("maxsent", "[]") ?: "[]") } catch (e: Exception) { JSONArray() }
+        val out = JSONArray()
+        for (i in 0 until a.length()) if (now - a.optLong(i) < 3600000) out.put(a.optLong(i))
+        out.put(now); prefs.edit().putString("maxsent", out.toString()).apply()
+    }
+    var aiActions: Boolean
+        get() = prefs.getBoolean("aiactions", true)
+        set(v) { prefs.edit().putBoolean("aiactions", v).apply() }
+    var pendingAgent: String
+        get() = prefs.getString("agent_pending", "") ?: ""
+        set(v) { prefs.edit().putString("agent_pending", v).apply() }
+    var maxSendError: String
+        get() = prefs.getString("maxsenderr", "") ?: ""
+        set(v) { prefs.edit().putString("maxsenderr", v).apply() }
+
+    fun scheduleText(day: String): String {
+        val p = plan(day) ?: return "РАСПИСАНИЕ НА $day: нет данных.\n"
+        val sb = StringBuilder("РАСПИСАНИЕ НА $day:\n")
+        for (i in 0 until p.length()) {
+            val o = p.getJSONObject(i)
+            sb.append(i).append(". ").append(o.optString("subject")).append(" ")
+              .append(o.optString("start")).append("–").append(o.optString("end"))
+            if (o.optBoolean("cancelled")) sb.append(" [ОТМЕНЁН]")
+            sb.append("\n")
+        }
+        return sb.toString()
+    }
+
     // ---------- учителя ----------
     private fun tFile(n: String) = File(dir("teachers"), n)
     fun teachersWeek(): JSONObject? = try { JSONObject(tFile("week.json").readText()) } catch (e: Exception) { null }
@@ -393,6 +463,7 @@ pre{white-space:pre-wrap;font-size:12px;background:#0b0e14;padding:12px;border-r
 .msg{max-width:88%;border-radius:16px;padding:10px 13px;margin:8px 0;font-size:14px;white-space:pre-wrap}
 .msg.user{background:linear-gradient(135deg,#1f6feb,#388bfd);color:#fff;margin-left:auto}
 .msg.ai{background:#1a2130;color:#e6edf3}
+.tool{color:#8b949e;font-size:12px;margin:4px 0;padding:4px 8px;border-left:2px solid #2d333b;white-space:pre-wrap}
 </style></head><body>"""
 
     private fun lessonBlock(day: String, k: String, o: JSONObject): String {
@@ -469,10 +540,12 @@ pre{white-space:pre-wrap;font-size:12px;background:#0b0e14;padding:12px;border-r
     fun htmlChat(busyNow: Boolean = false): String {
         val sb = StringBuilder(head())
         val ch = loadChat()
-        if (ch.length() == 0) sb.append("<div class='empty'>Спрашивай про уроки (чип «Все дни»), учителей (чип «Учителя», данные через 👥) или чат MAX (чип «MAX», данные через 💬). Кнопка 🧹 очищает историю чата.</div>")
+        if (ch.length() == 0) sb.append("<div class='empty'>Спрашивай про уроки, ДЗ, записи и чат MAX. Ассистент сам вызывает инструменты (🔧 в ленте) и просит подтверждение перед действиями. Кнопка 📎 — прикрепить PDF, Word, PPTX или фото (OCR). 🧹 очищает историю.</div>")
         for (i in 0 until ch.length()) {
             val m = ch.getJSONObject(i)
-            sb.append("<div class='msg ").append(if (m.optString("role") == "user") "user" else "ai").append("'>")
+            val role = m.optString("role")
+            if (role == "tool") { sb.append("<div class='tool'>").append(esc(m.optString("content"))).append("</div>"); continue }
+            sb.append("<div class='msg ").append(if (role == "user") "user" else "ai").append("'>")
               .append(esc(m.optString("content"))).append("</div>")
         }
         if (busyNow) sb.append("<div class='msg ai'>думаю…</div>")

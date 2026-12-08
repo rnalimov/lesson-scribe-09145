@@ -150,6 +150,55 @@ object Groq {
         }
     }
 
+    private val badToolModels = HashSet<String>()
+
+    fun toolModel(): String {
+        val avail = available().map { it.first }.filter { it !in badToolModels }
+        val pref = listOf("llama-3.3-70b-versatile", "gpt-oss-120b", "kimi-k2", "llama-4-maverick", "llama-4-scout", "qwen", "llama-3.1-8b")
+        for (p in pref) { val f = avail.firstOrNull { it.lowercase().contains(p) }; if (f != null) return f }
+        return if (avail.isNotEmpty()) avail[0] else Store.chatModel
+    }
+
+    private fun postChatMsg(o: JSONObject): JSONObject {
+        val req = Request.Builder().url("https://api.groq.com/openai/v1/chat/completions")
+            .header("Authorization", "Bearer " + Store.key)
+            .post(o.toString().toRequestBody("application/json".toMediaType())).build()
+        return http.newCall(req).execute().use { r ->
+            val s = r.body?.string() ?: ""
+            if (!r.isSuccessful) throw RuntimeException("LLM HTTP ${r.code}: ${s.take(300)}")
+            JSONObject(s).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+        }
+    }
+
+    private fun trimHistory(msgs: JSONArray) {
+        val cut = maxOf(1, msgs.length() / 3)
+        repeat(cut) { if (msgs.length() > 3) msgs.remove(1) }
+        while (msgs.length() > 2 && msgs.optJSONObject(1)?.optString("role") == "tool") msgs.remove(1)
+    }
+
+    /** Один шага диалога с инструментами: возвращает сообщение ассистента (content и/или tool_calls). */
+    fun assistant(msgs: JSONArray, tools: JSONArray?): JSONObject {
+        val useTools = tools != null && tools.length() > 0
+        var attempt = 0
+        while (true) {
+            val model = if (useTools) toolModel() else { ensureModel(); Store.chatModel }
+            val o = JSONObject().put("model", model).put("messages", msgs)
+                .put("temperature", 0.3).put("top_p", 0.9).put("max_completion_tokens", 1500)
+            if (useTools) { o.put("tools", tools); o.put("tool_choice", "auto") }
+            try { return postChatMsg(o) }
+            catch (e: Exception) {
+                val m = e.message ?: ""
+                if (useTools && attempt < 3 && (m.contains("tool", true) || m.contains("400") || m.contains("404"))) {
+                    badToolModels.add(model); attempt++; continue
+                }
+                if ((m.contains("413") || m.contains("context") || m.contains("reduce")) && attempt < 5 && msgs.length() > 3) {
+                    trimHistory(msgs); attempt++; continue
+                }
+                throw e
+            }
+        }
+    }
+
     fun chat(prompt: String, jsonMode: Boolean): String =
         runChat(chatObj(JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), jsonMode))
 
