@@ -50,8 +50,8 @@ object DfNet {
         for (cmd in variants) {
             try {
                 val p = ProcessBuilder(cmd)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
+                    .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
                     .start()
                 val done = p.waitFor(30, TimeUnit.SECONDS)
                 if (!done) { p.destroyForcibly(); continue }
