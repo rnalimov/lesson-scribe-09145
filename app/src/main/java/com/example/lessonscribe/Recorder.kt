@@ -56,7 +56,7 @@ class Recorder(val day: String, val idx: Int) {
             if (dur < 1.5 && !force) { seg.clear(); return }
             writeWav(File(Store.queue(), "${day}_${idx}_${segStart}.wav"), seg)
             Store.addFrag(JSONObject().put("id", "${day}_${idx}_${segStart}").put("day", day)
-                .put("idx", idx).put("start", segStart).put("dur", dur)
+                .put("idx", idx).put("start", segStart).put("dur", Math.round(dur).toInt())
                 .put("status", "шумоподавление").put("pct", 0).put("text", "").put("file", ""))
             seg.clear()
         }
