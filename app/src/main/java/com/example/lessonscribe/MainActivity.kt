@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private var busy = false
     private var player: MediaPlayer? = null
     private var playingId: String? = null
+    private var playingBtn: Button? = null
 
     private val recv = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
@@ -207,7 +208,8 @@ class MainActivity : Activity() {
         val full = TextView(this).apply { text = txt.ifEmpty { "(расшифровки ещё нет)" }; textSize = 13f; setTextColor(Color.parseColor("#c9d1d9")); background = bg("#0b0e14", 14f); setPadding(22, 18, 22, 18); visibility = View.GONE; setLineSpacing(0f, 1.25f) }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 16, 0, 0) }
         val playBtn = iconBtn(if (playingId == id) R.drawable.ic_pause else R.drawable.ic_play) {}
-        playBtn.setOnClickListener { togglePlay(id, File(Store.dir("frag"), o.optString("file")), playBtn) }
+        if (playingId == id) playingBtn = playBtn
+        playBtn.setOnClickListener { togglePlay(id, Store.fragFile(o), playBtn) }
         val txtBtn = iconBtn(R.drawable.ic_doc) {
             val show = full.visibility == View.GONE
             full.visibility = if (show) View.VISIBLE else View.GONE
@@ -218,7 +220,7 @@ class MainActivity : Activity() {
         val delBtn = iconBtn(R.drawable.ic_delete) {
             AlertDialog.Builder(this).setTitle("Удалить фрагмент?").setMessage(id)
                 .setPositiveButton("Удалить") { _, _ ->
-                    try { File(Store.dir("frag"), o.optString("file")).delete() } catch (e: Exception) {}
+                    try { Store.fragFile(o).delete() } catch (e: Exception) {}
                     Store.deleteFrag(id); buildRecords()
                 }.setNegativeButton("Отмена", null).show()
         }
@@ -238,23 +240,42 @@ class MainActivity : Activity() {
     }
 
     private fun togglePlay(id: String, file: File, btn: Button) {
-        if (playingId == id) { stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0); return }
+        if (playingId == id) { stopPlay(); return }
         stopPlay()
-        if (!file.exists()) { Toast.makeText(this, "Файл фрагмента не найден", Toast.LENGTH_SHORT).show(); return }
+        // isFile, а не exists: пустое имя файла давало путь к самой папке frag/
+        if (!file.isFile || file.length() <= 44) {
+            Toast.makeText(this, "Аудио не найдено: " + file.name.ifEmpty { "$id.wav" }, Toast.LENGTH_LONG).show()
+            return
+        }
         try {
             val mp = MediaPlayer()
+            mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
             mp.setDataSource(file.absolutePath)
-            mp.setOnPreparedListener { it.start(); playingId = id; btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_pause, 0, 0, 0) }
-            mp.setOnCompletionListener { stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0) }
-            mp.setOnErrorListener { _, _, _ -> stopPlay(); btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0); true }
+            playingId = id; playingBtn = btn
+            btn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_pause, 0, 0, 0)
+            mp.setOnPreparedListener { it.start() }
+            mp.setOnCompletionListener { stopPlay() }
+            mp.setOnErrorListener { _, what, extra ->
+                Toast.makeText(this, "Ошибка воспроизведения ($what/$extra)", Toast.LENGTH_SHORT).show()
+                stopPlay(); true
+            }
             mp.prepareAsync()
             player = mp
-        } catch (e: Exception) { Toast.makeText(this, "Не удалось открыть: " + (e.message ?: "").take(60), Toast.LENGTH_SHORT).show(); stopPlay() }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Не удалось открыть: " + (e.message ?: e.javaClass.simpleName).take(80), Toast.LENGTH_LONG).show()
+            stopPlay()
+        }
     }
 
     private fun stopPlay() {
-        try { player?.stop(); player?.release() } catch (_: Exception) {}
-        player = null; playingId = null
+        val b = playingBtn
+        try { player?.setOnPreparedListener(null); player?.setOnCompletionListener(null); player?.setOnErrorListener(null) } catch (_: Exception) {}
+        try { player?.stop() } catch (_: Exception) {}
+        try { player?.release() } catch (_: Exception) {}
+        player = null; playingId = null; playingBtn = null
+        try { b?.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0) } catch (_: Exception) {}
     }
 
     // ---------- чат ----------

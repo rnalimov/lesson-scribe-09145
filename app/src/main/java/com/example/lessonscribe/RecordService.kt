@@ -208,12 +208,19 @@ class RecordService : Service() {
         } catch (e: Exception) { null }
         val keep = ef ?: f
         val fragFile = File(Store.dir("frag"), id + ".wav")
-        try { keep.copyTo(fragFile, overwrite = true) } catch (e: Exception) {}
+        var copied = false
+        try { keep.copyTo(fragFile, overwrite = true); copied = fragFile.isFile && fragFile.length() > 44 } catch (e: Exception) {}
         val pct = if (ef != null) try { AudioUtil.noisePct(f, ef) } catch (e: Exception) { 0 } else 0
+        val startMs = parts[2].toLongOrNull() ?: 0L
+        val durSec = if (copied) ((fragFile.length() - 44) / 96000L).toInt() else 0
 
         Store.addFrag(JSONObject().put("id", id).put("day", parts[0])
-            .put("idx", parts[1].toIntOrNull() ?: 0).put("start", 0).put("dur", 0)
+            .put("idx", parts[1].toIntOrNull() ?: 0).put("start", startMs).put("dur", durSec)
             .put("status", "расшифровка").put("pct", pct).put("text", "").put("file", fragFile.name))
+        // Запись уже создал Recorder (с пустым "file"), а addFrag существующие id не перезаписывает.
+        // Проставляем имя файла явно — иначе плеер получает путь к папке frag/ и падает.
+        try { Store.updateFrag(id, "file", fragFile.name, "pct", pct, "status", "расшифровка") } catch (e: Exception) {}
+        if (!copied) say("не удалось сохранить аудио: ${fragFile.name}")
 
         say("расшифровка: ${f.name}")
         var text = ""
@@ -223,7 +230,7 @@ class RecordService : Service() {
             if (prepared != keep) try { prepared.delete() } catch (e: Exception) {}
         } catch (e: Exception) {
             say("ошибка stt: ${e.message?.take(80)}")
-            try { Store.updateFrag(id, "status", "ошибка", "text", "Ошибка распознавания: ${e.message?.take(200)}") } catch (e: Exception) {}
+            try { Store.updateFrag(id, "status", "ошибка", "text", "Ошибка распознавания: ${e.message?.take(200)}", "file", fragFile.name) } catch (e: Exception) {}
             try { if (ef != null) ef.delete() } catch (e: Exception) {}
             try { f.delete() } catch (e: Exception) {}
             return
@@ -231,7 +238,7 @@ class RecordService : Service() {
         if (ef != null) try { ef.delete() } catch (e: Exception) {}
 
         if (text.isNotBlank()) try { Store.txt(parts[0], parts[1].toInt()).appendText(text.trim() + "\n") } catch (e: Exception) {}
-        try { Store.updateFrag(id, "text", text.trim(), "status", "готово") } catch (e: Exception) {}
+        try { Store.updateFrag(id, "text", text.trim(), "status", "готово", "file", fragFile.name, "pct", pct) } catch (e: Exception) {}
         say("готово: ${f.name} (${text.length} симв)")
         try { f.delete() } catch (e: Exception) {}
     }

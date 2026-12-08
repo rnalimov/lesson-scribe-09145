@@ -154,6 +154,23 @@ object Store {
     // ---------- фрагменты ----------
     private fun fragsFile() = File(app.filesDir, "frags.json")
     fun frags(): JSONArray = try { JSONArray(fragsFile().readText()) } catch (e: Exception) { JSONArray() }
+
+    // Реальный аудиофайл фрагмента. У старых записей поле "file" пустое —
+    // тогда берём <id>.wav, а если сегмент ещё не обработан — файл из очереди.
+    fun fragFile(o: JSONObject): File {
+        val id = o.optString("id")
+        val d = dir("frag")
+        val n = o.optString("file")
+        if (n.isNotEmpty()) { val f = File(d, n); if (f.isFile && f.length() > 44) return f }
+        val byId = File(d, "$id.wav")
+        if (byId.isFile && byId.length() > 44) {
+            if (n != byId.name) { try { updateFrag(id, "file", byId.name) } catch (e: Exception) {} }
+            return byId
+        }
+        val q = File(queue(), "$id.wav")
+        if (q.isFile && q.length() > 44) return q
+        return byId
+    }
     @Synchronized fun addFrag(o: JSONObject) {
         val a = frags(); val id = o.optString("id")
         for (i in 0 until a.length()) if (a.getJSONObject(i).optString("id") == id) return
