@@ -92,6 +92,7 @@ class MainActivity : Activity() {
         if (Store.debug) {
             addChip("⏺40") { RecordService.start(this, "FORCE_START", 40) }
             addChip("⏹F") { RecordService.start(this, "FORCE_STOP") }
+            addChip("🧪") { RecordService.start(this, "TEST_10") }
         }
         hs.addView(actions)
         root.addView(hs)
