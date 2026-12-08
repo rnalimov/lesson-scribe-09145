@@ -1,86 +1,60 @@
 name: Build APK
 on: [push]
-permissions:
-  contents: write
+permissions: { contents: write }
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: android-actions/setup-android@v4
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: 8.7
-      - name: Ensure stable keystore
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v3
+        with: { gradle-version: 8.7 }
+      - name: keystore
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           if [ ! -f app/keystore.jks ]; then
-            keytool -genkeypair -v -keystore app/keystore.jks -alias debug -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=LessonScribe"
-            git config user.name "ci-bot"; git config user.email "ci@local"
-            git add app/keystore.jks; git commit -m "ci: stable signing keystore"
+            keytool -genkeypair -v -keystore app/keystore.jks -alias debug -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=LS"
+            git config user.name ci; git config user.email ci@local
+            git add app/keystore.jks; git commit -m "ci: keystore"
             git remote set-url origin https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git
             git push origin HEAD:main
           fi
-      - name: DeepFilterNet native (optional)
+      - name: DFN (optional)
         continue-on-error: true
         run: |
-          set -x
           sdkmanager "ndk;26.1.10909125" || true
           export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125
-          export ANDROID_NDK_ROOT=$ANDROID_NDK_HOME
-          rustup default stable || true
-          rustup target add aarch64-linux-android armv7-linux-androideabi || true
+          rustup target add aarch64-linux-android || true
           cargo install cargo-ndk --locked || true
           git clone --depth 1 https://github.com/Rikorose/DeepFilterNet /tmp/dfn || true
           cd /tmp/dfn || exit 0
-          cargo ndk -t arm64-v8a -t armeabi-v7a build --release -p deep-filter || cargo ndk -t arm64-v8a build --release --bin deep-filter || true
-          W=$GITHUB_WORKSPACE
-          mkdir -p $W/app/src/main/jniLibs/arm64-v8a $W/app/src/main/jniLibs/armeabi-v7a
+          cargo ndk -t arm64-v8a build --release -p deep-filter || true
+          W=$GITHUB_WORKSPACE; mkdir -p $W/app/src/main/jniLibs/arm64-v8a
           cp /tmp/dfn/target/aarch64-linux-android/release/deep-filter $W/app/src/main/jniLibs/arm64-v8a/libdfnet.so || true
-          cp /tmp/dfn/target/armv7-linux-androideabi/release/deep-filter $W/app/src/main/jniLibs/armeabi-v7a/libdfnet.so || true
           mkdir -p $W/app/src/main/assets/dfmodel
-          curl -sL -o /tmp/dfm.zip https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/DeepFilterNet3.zip || true
-          unzip -o /tmp/dfm.zip -d $W/app/src/main/assets/dfmodel || true
-          ls -la $W/app/src/main/jniLibs/arm64-v8a || true
-      - name: RNNoise native (optional)
+          curl -sL -o /tmp/m.zip https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/DeepFilterNet3.zip || true
+          unzip -o /tmp/m.zip -d $W/app/src/main/assets/dfmodel || true
+      - name: RNNoise (optional)
         continue-on-error: true
         run: |
-          set -x
           export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125
           CC=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
-          CC32=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang
           git clone --depth 1 https://github.com/xiph/rnnoise /tmp/rn || true
-          cat > /tmp/rnwrap.c <<'EOF'
+          cat > /tmp/w.c <<'EOF'
           #include <stdio.h>
           #include <stdlib.h>
-          #include <string.h>
-          #include <math.h>
           #include "rnnoise.h"
-          static short* rd(const char*p,long*n,unsigned int*sr){FILE*f=fopen(p,"rb");if(!f)return 0;unsigned int h[11];fread(h,4,11,f);*sr=h[6];fseek(f,0,SEEK_END);long sz=ftell(f);fseek(f,44,SEEK_SET);long ns=(sz-44)/2;short*b=malloc(ns*2);fread(b,2,ns,f);fclose(f);*n=ns;return b;}
-          static void wr(const char*p,short*b,long n){FILE*f=fopen(p,"wb");unsigned int sr=48000,br=sr*2,dl=n*2;unsigned int riff=36+dl;fwrite("RIFF",1,4,f);fwrite(&riff,4,1,f);fwrite("WAVE",1,4,f);fwrite("fmt ",1,4,f);unsigned int fs=16;fwrite(&fs,4,1,f);unsigned short af=1,ch=1;fwrite(&af,2,1,f);fwrite(&ch,2,1,f);fwrite(&sr,4,1,f);fwrite(&br,4,1,f);unsigned short ba=2,bp=16;fwrite(&ba,2,1,f);fwrite(&bp,2,1,f);fwrite("data",1,4,f);fwrite(&dl,4,1,f);fwrite(b,2,n,f);fclose(f);}
-          int main(int argc,char**argv){if(argc<3)return 1;long n=0;unsigned int sr=0;short*in=rd(argv[1],&n,&sr);if(!in)return 2;if(sr==0)sr=16000;
-            long up=n*48000L/sr;float*u=malloc(up*4);
-            for(long i=0;i<up;i++){double x=(double)i*sr/48000.0;long x0=(long)x;double fr=x-x0;float a=in[x0];float b=(x0+1<n)?in[x0+1]:in[x0];u[i]=a+(b-a)*fr;}
-            DenoiseState*st=rnnoise_create(0);float frame[480];float oframe[480];
-            for(long i=0;i+480<=up;i+=480){for(int k=0;k<480;k++)frame[k]=u[i+k];rnnoise_process_frame(st,oframe,frame);for(int k=0;k<480;k++)u[i+k]=oframe[k];}
-            rnnoise_destroy(st);
-            short*out=malloc(up*2);for(long i=0;i<up;i++){float s=u[i];if(s>32767)s=32767;if(s<-32768)s=-32768;out[i]=(short)s;}
-            wr(argv[2],out,up);return 0;}
+          static short* rd(const char*p,long*n,unsigned*sr){FILE*f=fopen(p,"rb");if(!f)return 0;unsigned h[11];fread(h,4,11,f);*sr=h[6];fseek(f,0,SEEK_END);long sz=ftell(f);fseek(f,44,SEEK_SET);long ns=(sz-44)/2;short*b=malloc(ns*2);fread(b,2,ns,f);fclose(f);*n=ns;return b;}
+          static void wr(const char*p,short*b,long n){FILE*f=fopen(p,"wb");unsigned sr=48000,br=sr*2,dl=n*2,riff=36+dl;fwrite("RIFF",1,4,f);fwrite(&riff,4,1,f);fwrite("WAVE",1,4,f);fwrite("fmt ",1,4,f);unsigned fs=16;fwrite(&fs,4,1,f);unsigned short af=1,ch=1;fwrite(&af,2,1,f);fwrite(&ch,2,1,f);fwrite(&sr,4,1,f);fwrite(&br,4,1,f);unsigned short ba=2,bp=16;fwrite(&ba,2,1,f);fwrite(&bp,2,1,f);fwrite("data",1,4,f);fwrite(&dl,4,1,f);fwrite(b,2,n,f);fclose(f);}
+          int main(int c,char**v){if(c<3)return 1;long n=0;unsigned sr=0;short*in=rd(v[1],&n,&sr);if(!in)return 2;if(!sr)sr=16000;long up=n*48000L/sr;float*u=malloc(up*4);for(long i=0;i<up;i++){double x=(double)i*sr/48000.0;long x0=(long)x;double fr=x-x0;float a=in[x0];float b=(x0+1<n)?in[x0+1]:in[x0];u[i]=a+(b-a)*fr;}DenoiseState*st=rnnoise_create(0);float f[480],o[480];for(long i=0;i+480<=up;i+=480){for(int k=0;k<480;k++)f[k]=u[i+k];rnnoise_process_frame(st,o,f);for(int k=0;k<480;k++)u[i+k]=o[k];}rnnoise_destroy(st);short*out=malloc(up*2);for(long i=0;i<up;i++){float s=u[i];if(s>32767)s=32767;if(s<-32768)s=-32768;out[i]=(short)s;}wr(v[2],out,up);return 0;}
           EOF
-          W=$GITHUB_WORKSPACE
-          mkdir -p $W/app/src/main/jniLibs/arm64-v8a $W/app/src/main/jniLibs/armeabi-v7a
+          W=$GITHUB_WORKSPACE; mkdir -p $W/app/src/main/jniLibs/arm64-v8a
           cd /tmp/rn || exit 0
-          $CC -O2 -Iinclude -Isrc /tmp/rnwrap.c src/denoise.c src/rnn.c src/rnn_data.c src/pitch.c src/kiss_fft.c src/celt_lpc.c -lm -o $W/app/src/main/jniLibs/arm64-v8a/librnnoise.so || true
-          $CC32 -O2 -Iinclude -Isrc /tmp/rnwrap.c src/denoise.c src/rnn.c src/rnn_data.c src/pitch.c src/kiss_fft.c src/celt_lpc.c -lm -o $W/app/src/main/jniLibs/armeabi-v7a/librnnoise.so || true
-          ls -la $W/app/src/main/jniLibs/arm64-v8a || true
+          $CC -O2 -Iinclude -Isrc /tmp/w.c src/denoise.c src/rnn.c src/rnn_data.c src/pitch.c src/kiss_fft.c src/celt_lpc.c -lm -o $W/app/src/main/jniLibs/arm64-v8a/librnnoise.so || true
       - name: Build
         run: gradle assembleDebug --no-daemon --stacktrace
-      - name: Release APK
-        run: gh release create v${{ github.run_number }} app/build/outputs/apk/debug/app-debug.apk --title "LessonScribe" --notes "APK для телефона"
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Release
+        run: gh release create v${{ github.run_number }} app/build/outputs/apk/debug/app-debug.apk --title "LessonScribe" --notes "APK"
+        env: { GH_TOKEN: "${{ github.token }}" }
