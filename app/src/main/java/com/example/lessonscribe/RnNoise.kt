@@ -26,8 +26,8 @@ object RnNoise {
         val out = File(src.parentFile, "rn_" + src.name)
         return try {
             val p = ProcessBuilder(listOf(b.absolutePath, src.absolutePath, out.absolutePath))
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
+                .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
                 .start()
             val done = p.waitFor(20, TimeUnit.SECONDS)
             if (!done) { p.destroyForcibly(); failed = true; return null }
