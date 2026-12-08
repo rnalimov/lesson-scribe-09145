@@ -6,18 +6,19 @@ import java.util.concurrent.TimeUnit
 
 object RnNoise {
     private var loaded = false
-    private var bin: File? = null
     private var failed = false
+    private var bin: File? = null
 
     fun init(ctx: Context) {
         try {
             val nl = File(ctx.applicationInfo.nativeLibraryDir, "librnnoise.so")
-            loaded = nl.exists()
-            if (loaded) bin = nl
+            if (!nl.exists()) { loaded = false; return }
+            if (!nl.canExecute()) nl.setExecutable(true)
+            bin = nl; loaded = true; failed = false
         } catch (e: Exception) { loaded = false }
     }
 
-    fun available(): Boolean = loaded
+    fun available(): Boolean = loaded && !failed
 
     fun enhance(src: File): File? {
         if (!loaded || failed) return null
@@ -25,10 +26,13 @@ object RnNoise {
         val out = File(src.parentFile, "rn_" + src.name)
         return try {
             val p = ProcessBuilder(listOf(b.absolutePath, src.absolutePath, out.absolutePath))
-                .redirectErrorStream(true).start()
-            val done = p.waitFor(45, TimeUnit.SECONDS)
-            if (!done || p.exitValue() != 0) { p.destroyForcibly(); failed = true; return null }
-            if (out.exists() && out.length() > 1000) out else null
-        } catch (e: Exception) { null }
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            val done = p.waitFor(20, TimeUnit.SECONDS)
+            if (!done) { p.destroyForcibly(); failed = true; return null }
+            if (p.exitValue() != 0) { failed = true; return null }
+            if (out.exists() && out.length() > 1000) out else { failed = true; null }
+        } catch (e: Exception) { failed = true; null }
     }
 }
