@@ -107,6 +107,15 @@ class RecordService : Service() {
     }
 
     private fun startLesson(idx: Int) {
+        if (recorder != null) {
+            stopLesson()
+            h.postDelayed({ startLessonNow(idx) }, 2500)
+            return
+        }
+        startLessonNow(idx)
+    }
+
+    private fun startLessonNow(idx: Int) {
         if (recorder != null) return
         curIdx = idx
         val day = Store.today()
@@ -114,7 +123,21 @@ class RecordService : Service() {
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lessonscribe:rec")
         wake?.acquire(60 * 60 * 1000)
         recThread = Thread { r.run() }.apply { isDaemon = true; start() }
-        say("запись урока #$idx")
+        say("запись урока #${idx + 1}")
+
+        // Будильника на END нет — сами останавливаем урок по времени конца из плана.
+        try {
+            val plan = Store.plan(day)
+            if (plan != null && idx >= 0 && idx < plan.length()) {
+                val endT = parseTime(plan.getJSONObject(idx).optString("end"))
+                val delay = endT - System.currentTimeMillis()
+                if (delay > 5000 && delay < 8 * 60 * 60 * 1000) {
+                    h.postDelayed({
+                        if (curIdx == idx && recorder != null) stopLesson()
+                    }, delay + 8000)
+                }
+            }
+        } catch (e: Exception) {}
     }
 
     private fun startForce(mins: Int) {
@@ -215,7 +238,6 @@ class RecordService : Service() {
             val id = file.nameWithoutExtension
             val parts = id.split("_")
             parts.size >= 3 &&
-                !(recorder != null && parts[1].toIntOrNull() == curIdx) &&
                 fragStatus(id) != "ожидает сети"
         } ?: return
 
@@ -364,7 +386,7 @@ class RecordService : Service() {
         try { if (ef != null) ef.delete() } catch (e: Exception) {}
 
         if (text.isNotBlank()) try { Store.txt(day, idx).appendText(text.trim() + "\n") } catch (e: Exception) {}
-        try { Store.updateFrag(id, "text", text.trim(), "status", "готово", "file", fragFile.name, "pct", pct) } catch (e: Exception) {}
+        try { Store.updateFrag(id, "text", if (text.isBlank()) "(тишина — речь не распознана)" else text.trim(), "status", "готово", "file", fragFile.name, "pct", pct) } catch (e: Exception) {}
 
         say("готово: ${src.name} (${text.length} симв)")
 

@@ -238,7 +238,7 @@ class MainActivity : Activity() {
         val fday = o.optString("day"); val fidx = o.optInt("idx")
         val kind = o.optString("kind").ifEmpty { Store.lessonKind(fday, fidx) }
         val kindTitle = when (kind) { "test" -> "тест 10с"; "force" -> "вне расписания"; else -> "урок" }
-        val meta = StringBuilder().append(fday).append(" · ").append(kindTitle).append(" #").append(fidx)
+        val meta = StringBuilder().append(fday).append(" · ").append(kindTitle).append(" #").append(if (kind == "lesson") fidx + 1 else fidx)
         if (kind == "lesson") { val sj = Store.lessonTitle(fday, fidx); if (sj.isNotEmpty()) meta.append(" · ").append(sj) }
         val dur = o.optInt("dur"); if (dur > 0) meta.append(" · ").append(dur).append("с")
         if (pct > 0) meta.append(" · шумодав ").append(pct).append("%")
