@@ -284,7 +284,6 @@ class MainActivity : Activity() {
         buildRecords()
     }
 
-    private fun buildRecords_UNUSED() {
     private fun recCard(o: JSONObject): LinearLayout {
         val id = o.optString("id"); val st = o.optString("status"); val pct = o.optInt("pct")
         val hue = (id.hashCode().toLong() and 0xffffffffL).mod(360L).toFloat()
