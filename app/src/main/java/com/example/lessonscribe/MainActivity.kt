@@ -205,17 +205,86 @@ class MainActivity : Activity() {
     private fun scrollChat() { web.postDelayed({ web.scrollTo(0, 999999) }, 600) }
 
     // ---------- вкладка Записи ----------
+    private val collapsedGroups = HashSet<String>()
+    private var groupsBuilt = false
+
+    private fun groupKey(day: String, idx: Int): String = day + "_" + idx
+
     private fun buildRecords() {
         recList.removeAllViews()
         val fr = Store.frags()
-        val list = (0 until fr.length()).map { fr.getJSONObject(it) }.sortedByDescending { it.optLong("start") }
-        if (list.isEmpty()) {
+        val all = (0 until fr.length()).mapNotNull { fr.optJSONObject(it) }
+        if (all.isEmpty()) {
             recList.addView(TextView(this).apply { text = "Пока нет фрагментов. Они появятся во время записи урока."; setTextColor(Color.parseColor("#8b949e")); textSize = 14f })
             return
         }
-        for (o in list) recList.addView(recCard(o), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) })
+        val order = ArrayList<String>()
+        val map = LinkedHashMap<String, MutableList<JSONObject>>()
+        for (o in all.sortedByDescending { it.optLong("start") }) {
+            val k = groupKey(o.optString("day"), o.optInt("idx"))
+            if (!map.containsKey(k)) { map[k] = ArrayList(); order.add(k) }
+            map[k]!!.add(o)
+        }
+        if (!groupsBuilt && order.isNotEmpty()) { collapsedGroups.clear(); collapsedGroups.addAll(order.drop(1)); groupsBuilt = true }
+        for (k in order) {
+            val items = map[k]!!
+            recList.addView(recordGroup(k, items), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 14) })
+        }
     }
 
+    private fun recordGroup(key: String, items: List<JSONObject>): LinearLayout {
+        val day = items.first().optString("day")
+        val idx = items.first().optInt("idx")
+        val kind = items.first().optString("kind").ifEmpty { Store.lessonKind(day, idx) }
+        val kindTitle = when (kind) { "test" -> "тест 10с"; "force" -> "вне расписания"; else -> "урок" }
+        val subj = if (kind == "lesson") Store.lessonTitle(day, idx) else ""
+        val starts = items.map { it.optLong("start") }.sorted()
+        val firstTm = SimpleDateFormat("HH:mm", Locale.US).format(Date(starts.first()))
+        val lastEndMs = items.map { it.optLong("start") + it.optInt("dur") * 1000L }.maxOrNull() ?: starts.last()
+        val lastTm = SimpleDateFormat("HH:mm", Locale.US).format(Date(lastEndMs))
+        val totalMin = items.sumOf { it.optInt("dur") } / 60
+        val statuses = items.map { it.optString("status") }
+        val hasErr = statuses.any { it == "ошибка" || it == "ожидает сети" }
+        val allDone = statuses.all { it == "готово" }
+        val working = statuses.any { it == "расшифровка" || it == "шумоподавление" }
+        val badgeText = when { hasErr -> "⚠ есть ошибки"; allDone -> "готово"; working -> "в обработке"; else -> "ожидает" }
+        val badgeColor = when { hasErr -> "#f85149"; allDone -> "#3fb950"; working -> "#388bfd"; else -> "#8b949e" }
+        val badgeBg = when { hasErr -> "#2a1210"; allDone -> "#12261a"; working -> "#10203a"; else -> "#21262d" }
+
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = bg("#151a23", 20f) }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(24, 18, 16, 18); isClickable = true; setOnClickListener { toggleGroup(key) } }
+        val collapsed = collapsedGroups.contains(key)
+        header.addView(TextView(this).apply { text = if (collapsed) "▸" else "▾"; textSize = 18f; setTextColor(Color.parseColor("#8b949e")); setPadding(0, 0, 12, 0) })
+        val title = StringBuilder(kindTitle).append(" #").append(if (kind == "lesson") idx + 1 else idx)
+        if (subj.isNotEmpty()) title.append(" · ").append(subj)
+        title.append(" · ").append(firstTm).append("–").append(lastTm)
+        title.append(" · ").append(items.size).append(" фрагм.")
+        if (totalMin > 0) title.append(" · ").append(totalMin).append(" мин")
+        header.addView(TextView(this).apply { text = title.toString(); textSize = 14f; setTextColor(Color.parseColor("#e6edf3")); setTypeface(typeface, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+        val badge = TextView(this).apply { text = badgeText; textSize = 11f; setTextColor(Color.parseColor(badgeColor)); background = bg(badgeBg, 12f); setPadding(12, 4, 12, 4) }
+        header.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, 10, 0) })
+        header.addView(iconBtn(R.drawable.ic_delete) { deleteWholeGroup(day, idx) })
+        wrap.addView(header)
+        if (!collapsed) {
+            val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 4, 16, 16) }
+            for (o in items.sortedBy { it.optLong("start") }) body.addView(recCard(o), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 10) })
+            wrap.addView(body)
+        }
+        return wrap
+    }
+
+    private fun toggleGroup(key: String) {
+        if (collapsedGroups.contains(key)) collapsedGroups.remove(key) else collapsedGroups.add(key)
+        buildRecords()
+    }
+
+    private fun deleteWholeGroup(day: String, idx: Int) {
+        val n = Store.deleteLessonFrags(day, idx)
+        Toast.makeText(this, "Удалено фрагментов: $n", Toast.LENGTH_SHORT).show()
+        buildRecords()
+    }
+
+    private fun buildRecords_UNUSED() {
     private fun recCard(o: JSONObject): LinearLayout {
         val id = o.optString("id"); val st = o.optString("status"); val pct = o.optInt("pct")
         val hue = (id.hashCode().toLong() and 0xffffffffL).mod(360L).toFloat()

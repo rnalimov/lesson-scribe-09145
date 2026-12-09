@@ -184,6 +184,22 @@ object Store {
         for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.optString("id") != id) out.put(o) }
         fragsFile().writeText(out.toString())
     }
+    @Synchronized fun deleteLessonFrags(day: String, idx: Int): Int {
+        val a = frags(); val out = JSONArray(); var removed = 0
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            if (o.optString("day") == day && o.optInt("idx") == idx) {
+                removed++
+                val id = o.optString("id")
+                try { File(dir("frag"), "$id.wav").delete() } catch (e: Exception) {}
+                try { File(queue(), "$id.wav").delete() } catch (e: Exception) {}
+                try { fragFile(o).delete() } catch (e: Exception) {}
+            } else out.put(o)
+        }
+        fragsFile().writeText(out.toString())
+        try { txt(day, idx).delete() } catch (e: Exception) {}
+        return removed
+    }
     @Synchronized fun updateFrag(id: String, vararg kv: Any) {
         val a = frags()
         for (i in 0 until a.length()) {

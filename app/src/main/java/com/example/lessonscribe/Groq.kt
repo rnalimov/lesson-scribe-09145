@@ -22,7 +22,6 @@ object Groq {
     private val BAD_SUB = listOf("whisper", "tts", "embed", "audio", "image", "safeguard",
         "guard", "moderation", "safety", "rerank", "classif", "translat", "vision", "ocr",
         "distil")
-    private val WHISPER_PROMPT = "Школьный урок. Русский язык. Учитель объясняет тему, ученики отвечают."
 
     private fun <T> netRetry(f: () -> T): T {
         for (i in 0 until 6) {
@@ -44,7 +43,6 @@ object Groq {
                 .addFormDataPart("file", wav.name, wav.asRequestBody("audio/wav".toMediaType()))
                 .addFormDataPart("model", "whisper-large-v3")
                 .addFormDataPart("language", "ru")
-                .addFormDataPart("prompt", WHISPER_PROMPT)
                 .addFormDataPart("response_format", "json")
                 .addFormDataPart("temperature", "0").build()
             val req = Request.Builder().url("https://api.groq.com/openai/v1/audio/transcriptions")
