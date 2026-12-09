@@ -230,6 +230,7 @@ class MainActivity : Activity() {
             "расшифровка" -> { stColor = "#388bfd"; stBg = "#10203a" }
             "шумоподавление" -> { stColor = "#e0a63a"; stBg = "#2a2110" }
             "ошибка" -> { stColor = "#f85149"; stBg = "#2a1210" }
+            "ожидает сети" -> { stColor = "#f85149"; stBg = "#2a1210" }
             else -> { stColor = "#8b949e"; stBg = "#21262d" }
         }
         row1.addView(TextView(this).apply { text = st; textSize = 11f; setTextColor(Color.parseColor(stColor)); background = bg(stBg, 14f); setPadding(18, 8, 18, 8) })
@@ -251,6 +252,31 @@ class MainActivity : Activity() {
         val playBtn = iconBtn(if (playingId == id) R.drawable.ic_pause else R.drawable.ic_play) {}
         if (playingId == id) playingBtn = playBtn
         playBtn.setOnClickListener { togglePlay(id, Store.fragFile(o), playBtn) }
+        val needsManual = st != "готово" && st != "расшифровка"
+        if (needsManual) {
+            val warn = TextView(this).apply {
+                text = "⚠️"
+                textSize = 18f
+                setTextColor(Color.parseColor("#f85149"))
+                setPadding(6, 0, 6, 0)
+            }
+            card.addView(warn, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 8, 0, 0) })
+
+            val retry = Button(this).apply {
+                text = "расшифровать"
+                textSize = 12f
+                setTextColor(Color.parseColor("#ffe3e3"))
+                background = bg("#2a1210", 20f)
+                setPadding(18, 10, 18, 10)
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = 0
+                minimumHeight = 0
+                setOnClickListener { RecordService.start(this@MainActivity, "TRANSCRIBE", 0, id) }
+            }
+            card.addView(retry, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 8, 0, 0) })
+        }
+
         val txtBtn = iconBtn(R.drawable.ic_doc) {
             val show = full.visibility == View.GONE
             full.visibility = if (show) View.VISIBLE else View.GONE

@@ -22,8 +22,15 @@ class RecordService : Service() {
     companion object {
         const val UPD = "com.example.lessonscribe.UPD"
         var status = "готов"
-        fun start(c: Context, action: String, idx: Int = 0) {
-            try { c.startForegroundService(Intent(c, RecordService::class.java).putExtra("act", action).putExtra("idx", idx)) } catch (e: Exception) {}
+        fun start(c: Context, action: String, idx: Int = 0, fragId: String = "") {
+            try {
+                c.startForegroundService(
+                    Intent(c, RecordService::class.java)
+                        .putExtra("act", action)
+                        .putExtra("idx", idx)
+                        .putExtra("fragId", fragId)
+                )
+            } catch (e: Exception) {}
         }
     }
     private val h = Handler(Looper.getMainLooper())
@@ -61,6 +68,7 @@ class RecordService : Service() {
             "FORCE_START" -> startForce(i.getIntExtra("idx", 40))
             "TEST_10" -> startTest10()
             "FORCE_STOP" -> stopForce()
+            "TRANSCRIBE" -> transcribeOne(i?.getStringExtra("fragId").orEmpty())
             "STOP" -> { shutdown(); stopSelf() }
         }
         return START_STICKY
@@ -186,58 +194,181 @@ class RecordService : Service() {
         }
     }
 
+    private fun fragStatus(id: String): String {
+        val a = Store.frags()
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            if (o.optString("id") == id) return o.optString("status")
+        }
+        return ""
+    }
+
     private fun checkQueue() {
-        val day = Store.today()
-        val queued = Store.queue().listFiles()?.filter { it.name.startsWith("${day}_") }?.sortedBy { it.name } ?: emptyList()
+        val queued = Store.queue().listFiles()
+            ?.filter { it.name.endsWith(".wav") }
+            ?.sortedBy { it.name }
+            ?: emptyList()
+
         if (queued.isEmpty()) return
-        val f = queued.first()
+
+        val f = queued.firstOrNull { file ->
+            val id = file.nameWithoutExtension
+            val parts = id.split("_")
+            parts.size >= 3 &&
+                !(recorder != null && parts[1].toIntOrNull() == curIdx) &&
+                fragStatus(id) != "ожидает сети"
+        } ?: return
+
         val id = f.nameWithoutExtension
         val parts = id.split("_")
-        if (parts.size < 3) { try { f.delete() } catch (e: Exception) {}; return }
-        if (recorder != null && parts[1].toIntOrNull() == curIdx) return
 
-        say("шумодав: ${f.name}")
-        val ef: File? = try {
-            val d = DfNet.enhance(f)
-            if (d != null) d else try { RnNoise.enhance(f) } catch (e: Exception) { null }
-        } catch (e: Exception) { null }
-        val keep = ef ?: f
-        val fragFile = File(Store.dir("frag"), id + ".wav")
-        var copied = false
-        try { keep.copyTo(fragFile, overwrite = true); copied = fragFile.isFile && fragFile.length() > 44 } catch (e: Exception) {}
-        val pct = if (ef != null) try { AudioUtil.noisePct(f, ef) } catch (e: Exception) { 0 } else 0
-        val startMs = parts[2].toLongOrNull() ?: 0L
-        val durSec = if (copied) ((fragFile.length() - 44) / 96000L).toInt() else 0
-
-        Store.addFrag(JSONObject().put("id", id).put("day", parts[0])
-            .put("idx", parts[1].toIntOrNull() ?: 0).put("start", startMs).put("dur", durSec)
-            .put("status", "расшифровка").put("pct", pct).put("text", "").put("file", fragFile.name)
-            .put("kind", Store.lessonKind(parts[0], parts[1].toIntOrNull() ?: 0)))
-        // Запись уже создал Recorder (с пустым "file"), а addFrag существующие id не перезаписывает.
-        // Проставляем имя файла явно — иначе плеер получает путь к папке frag/ и падает.
-        try { Store.updateFrag(id, "file", fragFile.name, "pct", pct, "status", "расшифровка") } catch (e: Exception) {}
-        if (!copied) say("не удалось сохранить аудио: ${fragFile.name}")
-
-        say("расшифровка: ${f.name}")
-        var text = ""
-        try {
-            val prepared = AudioUtil.to16k(keep)
-            if (prepared.length() > 24L * 1024 * 1024) throw RuntimeException("сегмент ${prepared.length() / 1048576} МиБ > лимита Groq 25 МиБ")
-            text = Groq.stt(prepared)
-            if (prepared != keep) try { prepared.delete() } catch (e: Exception) {}
-        } catch (e: Exception) {
-            say("ошибка stt: ${e.message?.take(80)}")
-            try { Store.updateFrag(id, "status", "ошибка", "text", "Ошибка распознавания: ${e.message?.take(200)}", "file", fragFile.name) } catch (e: Exception) {}
-            try { if (ef != null) ef.delete() } catch (e: Exception) {}
+        if (parts.size < 3) {
             try { f.delete() } catch (e: Exception) {}
             return
         }
-        if (ef != null) try { ef.delete() } catch (e: Exception) {}
 
-        if (text.isNotBlank()) try { Store.txt(parts[0], parts[1].toInt()).appendText(text.trim() + "\n") } catch (e: Exception) {}
+        if (!Online.isAvailable()) {
+            try { Store.updateFrag(id, "status", "ожидает сети", "pct", 0) } catch (e: Exception) {}
+            if (!status.startsWith("нет сети")) say("нет сети: записи ждут ручной расшифровки")
+            return
+        }
+
+        processQueueFile(f)
+    }
+
+    private fun processQueueFile(f: File) {
+        val id = f.nameWithoutExtension
+        val parts = id.split("_")
+        if (parts.size < 3) {
+            try { f.delete() } catch (e: Exception) {}
+            return
+        }
+        processAudioFile(f, id, parts, true)
+    }
+
+    private fun transcribeOne(id: String) {
+        if (id.isEmpty()) return
+
+        val frags = Store.frags()
+        var found: JSONObject? = null
+
+        for (i in 0 until frags.length()) {
+            val x = frags.optJSONObject(i) ?: continue
+            if (x.optString("id") == id) {
+                found = x
+                break
+            }
+        }
+
+        val o = found
+        if (o == null) {
+            say("фрагмент не найден")
+            return
+        }
+
+        if (o.optString("status") == "готово") {
+            say("уже расшифровано")
+            return
+        }
+
+        val q = File(Store.queue(), id + ".wav")
+        if (q.isFile && q.length() > 44) {
+            if (!Online.isAvailable()) {
+                try { Store.updateFrag(id, "status", "ожидает сети", "pct", 0) } catch (e: Exception) {}
+                say("нет сети: запись не отправлена")
+                return
+            }
+            processQueueFile(q)
+            return
+        }
+
+        val audio = Store.fragFile(o)
+        if (!audio.isFile || audio.length() <= 44) {
+            try { Store.updateFrag(id, "status", "ошибка", "text", "Нет аудиофайла для расшифровки") } catch (e: Exception) {}
+            say("нет аудио: $id")
+            return
+        }
+
+        if (!Online.isAvailable()) {
+            try { Store.updateFrag(id, "status", "ожидает сети", "pct", 0) } catch (e: Exception) {}
+            say("нет сети: запись не отправлена")
+            return
+        }
+
+        val parts = id.split("_")
+        processAudioFile(audio, id, parts, false)
+    }
+
+    private fun processAudioFile(src: File, id: String, parts: List<String>, deleteSrc: Boolean) {
+        say("шумодав: ${src.name}")
+
+        val ef: File? = try {
+            val d = DfNet.enhance(src)
+            if (d != null) d else try { RnNoise.enhance(src) } catch (e: Exception) { null }
+        } catch (e: Exception) { null }
+
+        val keep = ef ?: src
+        val fragFile = File(Store.dir("frag"), id + ".wav")
+
+        var copied = false
+        try {
+            if (keep != fragFile) keep.copyTo(fragFile, overwrite = true)
+            copied = fragFile.isFile && fragFile.length() > 44
+        } catch (e: Exception) {}
+
+        val pct = if (ef != null) try { AudioUtil.noisePct(src, ef) } catch (e: Exception) { 0 } else 0
+        val day = parts.getOrElse(0) { Store.today() }
+        val idx = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        val startMs = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+        val durSec = if (copied) ((fragFile.length() - 44) / 96000L).toInt() else 0
+
+        Store.addFrag(JSONObject().put("id", id).put("day", day)
+            .put("idx", idx).put("start", startMs).put("dur", durSec)
+            .put("status", "расшифровка").put("pct", pct).put("text", "").put("file", fragFile.name)
+            .put("kind", Store.lessonKind(day, idx)))
+
+        try { Store.updateFrag(id, "file", fragFile.name, "pct", pct, "status", "расшифровка") } catch (e: Exception) {}
+        if (!copied) say("не удалось сохранить аудио: ${fragFile.name}")
+
+        say("расшифровка: ${src.name}")
+
+        var text = ""
+        try {
+            val prepared = AudioUtil.to16k(fragFile)
+            if (prepared.length() > 24L * 1024 * 1024) {
+                throw RuntimeException("сегмент ${prepared.length() / 1048576} МиБ > лимита Groq 25 МиБ")
+            }
+
+            text = Groq.stt(prepared)
+
+            if (prepared != fragFile) try { prepared.delete() } catch (e: Exception) {}
+        } catch (e: Exception) {
+            val msg = e.message ?: ""
+            val noNet = !Online.isAvailable() ||
+                msg.contains("network", true) ||
+                msg.contains("timeout", true) ||
+                msg.contains("connect", true) ||
+                msg.contains("unable to resolve", true)
+
+            val st = if (noNet) "ожидает сети" else "ошибка"
+            val tx = if (noNet) "Нет сети. Нажми «расшифровать», когда появится интернет." else "Ошибка распознавания: ${msg.take(200)}"
+
+            try { Store.updateFrag(id, "status", st, "text", tx, "file", fragFile.name) } catch (e: Exception) {}
+            try { if (ef != null) ef.delete() } catch (e: Exception) {}
+            if (deleteSrc) try { src.delete() } catch (e: Exception) {}
+
+            say(if (noNet) "нет сети: запись оставлена" else "ошибка stt: ${msg.take(80)}")
+            return
+        }
+
+        try { if (ef != null) ef.delete() } catch (e: Exception) {}
+
+        if (text.isNotBlank()) try { Store.txt(day, idx).appendText(text.trim() + "\n") } catch (e: Exception) {}
         try { Store.updateFrag(id, "text", text.trim(), "status", "готово", "file", fragFile.name, "pct", pct) } catch (e: Exception) {}
-        say("готово: ${f.name} (${text.length} симв)")
-        try { f.delete() } catch (e: Exception) {}
+
+        say("готово: ${src.name} (${text.length} симв)")
+
+        if (deleteSrc) try { src.delete() } catch (e: Exception) {}
     }
 
     private fun checkSummaries() {
