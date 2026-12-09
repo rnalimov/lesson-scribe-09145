@@ -279,9 +279,27 @@ class MainActivity : Activity() {
     }
 
     private fun deleteWholeGroup(day: String, idx: Int) {
-        val n = Store.deleteLessonFrags(day, idx)
-        Toast.makeText(this, "Удалено фрагментов: $n", Toast.LENGTH_SHORT).show()
-        buildRecords()
+        val fr = Store.frags()
+        var count = 0
+        for (i in 0 until fr.length()) {
+            val o = fr.optJSONObject(i) ?: continue
+            if (o.optString("day") == day && o.optInt("idx") == idx) count++
+        }
+        val kind = Store.lessonKind(day, idx)
+        val title = when (kind) { "test" -> "тест 10с"; "force" -> "вне расписания"; else -> "урок" }
+        val subj = Store.lessonTitle(day, idx)
+        val name = StringBuilder(title).append(" #").append(if (kind == "lesson") idx + 1 else idx)
+        if (subj.isNotEmpty()) name.append(" · ").append(subj)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Удалить «" + name + "»?")
+            .setMessage("Будут удалены все записи группы (" + count + " фрагм.), их аудио и расшифровки. Это необратимо.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Удалить") { _, _ ->
+                val n = Store.deleteLessonFrags(day, idx)
+                Toast.makeText(this, "Удалено фрагментов: " + n, Toast.LENGTH_SHORT).show()
+                buildRecords()
+            }
+            .show()
     }
 
     private fun recCard(o: JSONObject): LinearLayout {
